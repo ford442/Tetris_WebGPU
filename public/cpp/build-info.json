@@ -44,9 +44,9 @@
     "cpp/src/playfield_draw.cpp",
     "cpp/src/gpu_renderer.cpp"
   ],
-  "sourceHash": "5520be7a3ef41c6e5bd2c04627252ceb73e5f9b6d3f4ac5b29b00dad79115c09",
+  "sourceHash": "e6c11c8cd06a30ba22955a63cf579065dd00a63bb772886910cad6cdcd813aaf",
   "sourceFileCount": 27,
-  "wasmBytes": 59080,
+  "wasmBytes": 60486,
   "jsBytes": 52264,
   "artifacts": {
     "js": {
@@ -54,8 +54,8 @@
       "sha256": "42ad460dca103f708493bb1f8585c1fc21b84f727faaf21e5adfe46b40054024"
     },
     "wasm": {
-      "bytes": 59080,
-      "sha256": "9462edfc219284dc200bb70a9a9a11f67ccaf57f5ace4a14972d92960ced269d"
+      "bytes": 60486,
+      "sha256": "e90ca97e8b8ad37a6c64a880b405e2d71517252045c3119bc3c27c02bfccbd15"
     }
   }
 }

@@ -34,9 +34,17 @@ import {
   loadCompanionMaskImage,
 } from './blockTextureExtract.js';
 import { UNIFORM_BUFFER_SIZES } from '../config/renderConfig.js';
+import { createBlockFragmentUniforms } from './shaders/block/uniforms.js';
+import {
+  createBackgroundUniforms,
+  createFresnelUniforms,
+  createParticleComputeUniforms,
+  createSceneUniforms,
+} from './sceneUniforms.js';
 import { textureLogger, shaderLogger, isDebugEnabled } from '../utils/logger.js';
 import { DebugTextureShaders } from './debug_shaders.js';
 import { BloomSystem } from './bloomSystem.js';
+import { createComputePipelineChecked, createRenderPipelineChecked } from './pipelineChecked.js';
 import { FrameCapture } from './frameCapture.js';
 import {
   AutoBloomController,
@@ -250,7 +258,7 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
   // border, built inside renderPlayfield_Border_WebGPU below): those bind groups are
   // created once and hold @binding(11)/@binding(12) for the lifetime of the device.
   view.backdropCapture?.destroy?.();
-  view.backdropCapture = new BackdropCapture(device);
+  view.backdropCapture = await BackdropCapture.create(device);
 
   // @binding(13)/@binding(14) are held for the lifetime of every block bind group,
   // so both must exist before the first one is built (including the border's).
@@ -311,7 +319,7 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
   void vertexModule.getCompilationInfo().then(info => { if (info.messages.length > 0) shaderLogger.warn('Vertex:', info.messages); });
   void fragmentModule.getCompilationInfo().then(info => { if (info.messages.length > 0) shaderLogger.warn('Fragment:', info.messages); });
 
-  view.pipeline = device.createRenderPipeline({
+  view.pipeline = await createRenderPipelineChecked(device, {
     label: 'main pipeline', layout: 'auto',
     vertex: { module: vertexModule, entryPoint: 'main', buffers: [
       { arrayStride: 12, attributes: [{ shaderLocation: 0, format: 'float32x3', offset: 0 }] },
@@ -330,18 +338,20 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
   const backgroundShader = BackgroundShaders();
   const bgData = FullScreenQuadData();
   view.backgroundVertexBuffer = view.CreateGPUBuffer(device, bgData.positions);
-  view.backgroundPipeline = device.createRenderPipeline({
+  view.backgroundPipeline = await createRenderPipelineChecked(device, {
     label: 'background pipeline', layout: 'auto',
     vertex: { module: device.createShaderModule({ code: backgroundShader.vertex }), entryPoint: 'main', buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, format: 'float32x3', offset: 0 }] }] },
     fragment: { module: device.createShaderModule({ code: backgroundShader.fragment }), entryPoint: 'main', targets: [{ format: sceneFormat }] },
     primitive: { topology: 'triangle-list' },
   });
 
-  view.backgroundUniformBuffer = device.createBuffer({ size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  // Every uniform buffer below is sized from its WGSL struct (UniformBlock), never from a literal.
+  view.backgroundUniforms = createBackgroundUniforms();
+  view.backgroundUniformBuffer = view.backgroundUniforms.createBuffer(device);
   view.backgroundBindGroup = device.createBindGroup({ layout: view.backgroundPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: view.backgroundUniformBuffer } }] });
 
   const videoBgShader = VideoBackgroundShaders();
-  view.videoBackgroundPipeline = device.createRenderPipeline({
+  view.videoBackgroundPipeline = await createRenderPipelineChecked(device, {
     label: 'video background pipeline', layout: 'auto',
     vertex: { module: device.createShaderModule({ code: videoBgShader.vertex }), entryPoint: 'main', buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, format: 'float32x3', offset: 0 }] }] },
     fragment: { module: device.createShaderModule({ code: videoBgShader.fragment }), entryPoint: 'main', targets: [{ format: sceneFormat }] },
@@ -360,7 +370,7 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
   const gridData = GridData();
   view.gridVertexCount = gridData.length / 3;
   view.gridVertexBuffer = view.CreateGPUBuffer(device, gridData);
-  view.gridPipeline = device.createRenderPipeline({
+  view.gridPipeline = await createRenderPipelineChecked(device, {
     label: 'grid pipeline', layout: 'auto',
     vertex: { module: device.createShaderModule({ code: gridShader.vertex }), entryPoint: 'main', buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, format: 'float32x3', offset: 0 }] }] },
     fragment: { module: device.createShaderModule({ code: gridShader.fragment }), entryPoint: 'main', targets: [{ format: sceneFormat, blend: {
@@ -375,8 +385,9 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
     size: 64 * view.particleSystem.maxParticles,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
   });
-  view.particleComputeUniformBuffer = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  view.particleComputePipeline = device.createComputePipeline({
+  view.computeUniforms = createParticleComputeUniforms();
+  view.particleComputeUniformBuffer = view.computeUniforms.createBuffer(device);
+  view.particleComputePipeline = await createComputePipelineChecked(device, {
     label: 'particle compute pipeline', layout: 'auto',
     compute: { module: device.createShaderModule({ code: ParticleComputeShader }), entryPoint: 'main' },
   });
@@ -386,7 +397,7 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
   });
 
   const particleShader = ParticleShaders();
-  view.particlePipeline = device.createRenderPipeline({
+  view.particlePipeline = await createRenderPipelineChecked(device, {
     label: 'particle pipeline', layout: 'auto',
     vertex: { module: device.createShaderModule({ code: particleShader.vertex }), entryPoint: 'main', buffers: [{
       arrayStride: 64, stepMode: 'instance',
@@ -407,12 +418,14 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
     depthStencil: { format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less' },
   });
 
-  view.particleUniformBuffer = device.createBuffer({ size: 112, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  // One buffer feeds the grid AND the particle pipelines (the latter read a prefix of the grid struct).
+  view.sceneUniforms = createSceneUniforms();
+  view.particleUniformBuffer = view.sceneUniforms.createBuffer(device);
   view.particleRenderBindGroup = device.createBindGroup({ layout: view.particlePipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: view.particleUniformBuffer } }] });
   view.gridBindGroup = device.createBindGroup({ layout: view.gridPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: view.particleUniformBuffer } }] });
 
   const ppShader = view.useEnhancedPostProcess ? MaterialAwarePostProcessShaders() : PostProcessShaders();
-  view.postProcessPipeline = device.createRenderPipeline({
+  view.postProcessPipeline = await createRenderPipelineChecked(device, {
     label: 'post process pipeline', layout: 'auto',
     vertex: { module: device.createShaderModule({ code: ppShader.vertex }), entryPoint: 'main', buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, format: 'float32x3', offset: 0 }] }] },
     fragment: { module: device.createShaderModule({ code: ppShader.fragment }), entryPoint: 'main', targets: [{ format: sceneFormat }] },
@@ -455,12 +468,18 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
   // Initialize multi-pass bloom system.
   // The composite pass writes to the canvas, so it follows the presentation: SDR ACES into the
   // preferred 8-bit format by default, the extended-range Display P3 permutation under HDR output.
-  view.bloomSystem = new BloomSystem(device, view.canvasWebGPU.width, view.canvasWebGPU.height, {
+  view.bloomSystem = await BloomSystem.create(device, view.canvasWebGPU.width, view.canvasWebGPU.height, {
     format: presentationFormat,
     hdr: view.presentation?.info.hdr === true,
   });
   view.frameCapture?.destroy();
-  view.frameCapture = view.presentation?.info.capture ? new FrameCapture(device) : undefined;
+  // A captured frame needs COPY_SRC somewhere: on the canvas texture (`?capture`) or on the
+  // offscreen target (`?present=offscreen`). A new device invalidates the old offscreen texture.
+  view.offscreenPresent?.destroy();
+  view.offscreenPresent = undefined;
+  view.frameCapture = view.presentation?.info.capture || view.presentation?.info.present === 'offscreen'
+    ? new FrameCapture(device)
+    : undefined;
   // Conservative values to prevent block washout. These stay the *floor* under
   // auto-bloom: the luma chore can raise the threshold on a bright frame, never
   // lower it below this hand-tuned baseline.
@@ -483,18 +502,14 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
   view.autoBloom = new AutoBloomController();
   exposeChoreDebugHandle(() => view.gpuChores?.status());
 
-  // 224 bytes — WGSL minBindingSize for FragmentUniforms (audio bands at 184+, struct tail padding).
-  view.fragmentUniformBuffer = device.createBuffer({ size: UNIFORM_BUFFER_SIZES.FRAGMENT, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  // The CPU copy of FragmentUniforms and the GPU buffer behind it are both sized from the WGSL struct.
+  view.fragmentUniforms = createBlockFragmentUniforms();
+  view.fragmentUniformBuffer = view.fragmentUniforms.createBuffer(device);
 
-  view.fresnelParamsUniform = device.createBuffer({
-    size: 16, // vec4<f32> aligned
-    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    mappedAtCreation: false,
-  });
+  view.fresnelUniforms = createFresnelUniforms();
+  view.fresnelParamsUniform = view.fresnelUniforms.createBuffer(device);
 
   const eyePosition = [0.0, BOARD_WORLD_CENTER_Y, 75.0];
-  const lightPosition = view._f32_3;
-  lightPosition.set([-5.0, 0.0, 0.0]);
 
   Matrix.mat4.identity(view.VIEWMATRIX);
   Matrix.mat4.lookAt(view.VIEWMATRIX, eyePosition, [BOARD_WORLD_CENTER_X, BOARD_WORLD_CENTER_Y, 0.0], [0.0, 1.0, 0.0]);
@@ -504,10 +519,10 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
   Matrix.mat4.identity(view.vpMatrix);
   Matrix.mat4.multiply(view.vpMatrix, view.PROJMATRIX, view.VIEWMATRIX);
 
-  device.queue.writeBuffer(view.fragmentUniformBuffer, 0, lightPosition);
-  view._f32_3.set(eyePosition);
-  device.queue.writeBuffer(view.fragmentUniformBuffer, 16, view._f32_3);
-  // Bytes 32-47 are time/useGlitch/lockPercent/level — zeroed here, updated each frame.
+  // Static light + the starting eye; everything else is rewritten every frame, and the whole
+  // struct goes up in one upload (uploadFrameUniforms) before the first frame's passes.
+  view.fragmentUniforms.views.lightPosition.set([-5.0, 0.0, 0.0]);
+  view.fragmentUniforms.views.eyePosition.set(eyePosition);
 
   // Create material uniform buffer for PBR (binding 4) - MUST be before renderPlayfield_Border_WebGPU.
   view.materialUniformBuffer = device.createBuffer({
@@ -542,7 +557,7 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
     size: 16, // dt + decayRate + pad(8)
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
-  view.lineClearComputePipeline = device.createComputePipeline({
+  view.lineClearComputePipeline = await createComputePipelineChecked(device, {
     label: 'line-clear compute pipeline', layout: 'auto',
     compute: {
       module: device.createShaderModule({ code: LineClearComputeShader }),

@@ -18,24 +18,6 @@ export interface KnownConsoleIssue {
 
 export const KNOWN_CONSOLE_ISSUES: readonly KnownConsoleIssue[] = [
   {
-    renderers: ['webgpu'],
-    pattern: /'dpdx' must only be called from uniform control flow/,
-    why: 'ts/block.fragment does not compile in Chromium (tests/helpers/wgslBaseline.ts) — block pipeline is invalid',
-    required: true,
-  },
-  {
-    renderers: ['webgpu'],
-    pattern: /is invalid due to a previous error/,
-    why: 'cascade of the block and post-process pipeline failures: every draw using them is a validation error',
-    required: true,
-  },
-  {
-    renderers: ['webgpu'],
-    pattern: /writeTimestamp.*chromium-experimental-timestamp-query-inside-passes/,
-    why: 'gpuPassTimers calls writeTimestamp() on a compute pass; stock Chrome does not enable that feature',
-    required: false,
-  },
-  {
     renderers: ['webgpu', 'webgl2', 'webgpu-cpp'],
     pattern: /Failed to load resource: the server responded with a status of 404/,
     why: 'a browser-initiated asset (favicon) 404s on every load',
@@ -44,7 +26,7 @@ export const KNOWN_CONSOLE_ISSUES: readonly KnownConsoleIssue[] = [
   {
     renderers: ['webgpu-cpp'],
     pattern: /Tetris boot failed — WebGPU unavailable/,
-    why: 'the C++ renderer fails to init under the production base path / with invalid WGSL (see KNOWN_BROKEN_RENDERERS)',
+    why: 'the C++ renderer fails to init under the production base path (see KNOWN_BROKEN_RENDERERS)',
     required: false,
   },
 ];
@@ -54,12 +36,13 @@ export const KNOWN_CONSOLE_ISSUES: readonly KnownConsoleIssue[] = [
  * C++ boot test) positively assert the renderer is STILL broken, so the moment one is fixed they
  * fail with instructions: delete the entry, generate goldens (`UPDATE_GOLDENS=1 npm run e2e`),
  * and the golden / cross-renderer tests (skipped with this reason until then) become ordinary.
+ *
+ * `webgpu` (the TS renderer) is NOT listed: it draws the board, plays, and its goldens are checked.
+ * It must stay off this list; `tests/e2e/playability.spec.ts` fails if its board stops drawing.
  */
 export const KNOWN_BROKEN_RENDERERS: Partial<Record<RendererId, string>> = {
-  webgpu:
-    'block + post-process WGSL fail to compile in Chromium (see tests/helpers/wgslBaseline.ts): the board draws no blocks',
   'webgpu-cpp':
-    'C++ renderer cannot init from the production build (CppRendererLoader ignores the Vite base; authored block WGSL also fails to compile)',
+    'C++ renderer cannot init from the production build (CppRendererLoader ignores the Vite base)',
 };
 
 export function classifyConsole(

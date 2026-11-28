@@ -27,6 +27,7 @@ import {
   createCompositeShader,
 } from './bloomShaders.js';
 import { DEFAULT_HDR_PEAK } from './presentation.js';
+import { createRenderPipelineChecked } from './pipelineChecked.js';
 
 export interface BloomParameters {
   /** Luminance threshold (0.0 - 1.0), default 0.35 */
@@ -133,7 +134,22 @@ export class BloomSystem implements BloomSystemScratch {
   // Fullscreen quad vertex buffer (shared)
   private vertexBuffer!: GPUBuffer;
   
-  constructor(device: GPUDevice, width: number, height: number, output: BloomOutputOptions = {}) {
+  /**
+   * Build the bloom chain. Its six pipelines are created asynchronously so an invalid one REJECTS
+   * (a `GpuPipelineError`) instead of leaving a silently-invalid pipeline behind a blank frame.
+   */
+  static async create(
+    device: GPUDevice,
+    width: number,
+    height: number,
+    output: BloomOutputOptions = {},
+  ): Promise<BloomSystem> {
+    const system = new BloomSystem(device, width, height, output);
+    await system.createPipelines();
+    return system;
+  }
+
+  private constructor(device: GPUDevice, width: number, height: number, output: BloomOutputOptions = {}) {
     this.device = device;
     this.width = width;
     this.height = height;
@@ -151,7 +167,7 @@ export class BloomSystem implements BloomSystemScratch {
   private initialize(): void {
     this.createSamplers();
     this.createVertexBuffer();
-    this.createPipelines();
+    // Pipelines are built asynchronously (and can reject) in BloomSystem.create().
     this.createTextures();
     this.createUniformBuffers();
     this.updateBindGroups();
@@ -200,7 +216,7 @@ export class BloomSystem implements BloomSystemScratch {
   /**
    * Create all render pipelines
    */
-  private createPipelines(): void {
+  private async createPipelines(): Promise<void> {
     // Common vertex state
     const vertexState: GPUVertexState = {
       module: this.device.createShaderModule({ code: ThresholdShader }),
@@ -212,7 +228,7 @@ export class BloomSystem implements BloomSystemScratch {
     };
     
     // Threshold pipeline
-    this.thresholdPipeline = this.device.createRenderPipeline({
+    this.thresholdPipeline = await createRenderPipelineChecked(this.device, {
       label: 'Bloom Threshold Pipeline',
       layout: 'auto',
       vertex: vertexState,
@@ -225,7 +241,7 @@ export class BloomSystem implements BloomSystemScratch {
     });
     
     // Downsample pipeline
-    this.downsamplePipeline = this.device.createRenderPipeline({
+    this.downsamplePipeline = await createRenderPipelineChecked(this.device, {
       label: 'Bloom Downsample Pipeline',
       layout: 'auto',
       vertex: {
@@ -245,7 +261,7 @@ export class BloomSystem implements BloomSystemScratch {
     });
     
     // Blur horizontal pipeline
-    this.blurHorizontalPipeline = this.device.createRenderPipeline({
+    this.blurHorizontalPipeline = await createRenderPipelineChecked(this.device, {
       label: 'Bloom Blur Horizontal Pipeline',
       layout: 'auto',
       vertex: {
@@ -265,7 +281,7 @@ export class BloomSystem implements BloomSystemScratch {
     });
     
     // Blur vertical pipeline
-    this.blurVerticalPipeline = this.device.createRenderPipeline({
+    this.blurVerticalPipeline = await createRenderPipelineChecked(this.device, {
       label: 'Bloom Blur Vertical Pipeline',
       layout: 'auto',
       vertex: {
@@ -285,7 +301,7 @@ export class BloomSystem implements BloomSystemScratch {
     });
     
     // Upsample & combine pipeline
-    this.upsampleCombinePipeline = this.device.createRenderPipeline({
+    this.upsampleCombinePipeline = await createRenderPipelineChecked(this.device, {
       label: 'Bloom Upsample Combine Pipeline',
       layout: 'auto',
       vertex: {
@@ -309,7 +325,7 @@ export class BloomSystem implements BloomSystemScratch {
       label: this.hdrOutput ? 'Bloom Composite Shader (HDR)' : 'Bloom Composite Shader',
       code: createCompositeShader({ hdr: this.hdrOutput }),
     });
-    this.compositePipeline = this.device.createRenderPipeline({
+    this.compositePipeline = await createRenderPipelineChecked(this.device, {
       label: 'Bloom Composite Pipeline',
       layout: 'auto',
       vertex: {
@@ -479,7 +495,11 @@ export class BloomSystem implements BloomSystemScratch {
   /**
    * Extract bright pixels above threshold
    */
-  threshold(inputTextureView: GPUTextureView, commandEncoder: GPUCommandEncoder): void {
+  threshold(
+    inputTextureView: GPUTextureView,
+    commandEncoder: GPUCommandEncoder,
+    timestampWrites?: GPURenderPassTimestampWrites,
+  ): void {
     // Create threshold bind group with input texture
     const thresholdBindGroup = this.device.createBindGroup({
       label: 'Bloom Threshold Bind Group',
@@ -493,6 +513,7 @@ export class BloomSystem implements BloomSystemScratch {
     
     const passEncoder = commandEncoder.beginRenderPass({
       label: 'Bloom Threshold Pass',
+      timestampWrites,
       colorAttachments: [{
         view: this.bloomTextureViews[0],
         loadOp: 'clear',
@@ -679,7 +700,8 @@ export class BloomSystem implements BloomSystemScratch {
   composite(
     originalTexture: GPUTextureView,
     outputTexture: GPUTextureView,
-    commandEncoder: GPUCommandEncoder
+    commandEncoder: GPUCommandEncoder,
+    timestampWrites?: GPURenderPassTimestampWrites,
   ): void {
     const bindGroup = this.device.createBindGroup({
       label: 'Bloom Composite Bind Group',
@@ -695,6 +717,7 @@ export class BloomSystem implements BloomSystemScratch {
     
     const passEncoder = commandEncoder.beginRenderPass({
       label: 'Bloom Composite Pass',
+      timestampWrites,
       colorAttachments: [{
         view: outputTexture,
         loadOp: 'clear',
@@ -712,15 +735,19 @@ export class BloomSystem implements BloomSystemScratch {
   
   /**
    * Execute the complete bloom pipeline
-   * Convenience method that runs all passes in sequence
+   * Convenience method that runs all passes in sequence.
+   *
+   * `timing` brackets the chain for the GPU pass timers: `start` rides on the first pass
+   * (threshold), `end` on the last (composite), so the region spans everything in between.
    */
   render(
     inputTexture: GPUTextureView,
     outputTexture: GPUTextureView,
-    commandEncoder: GPUCommandEncoder
+    commandEncoder: GPUCommandEncoder,
+    timing?: { start?: GPURenderPassTimestampWrites; end?: GPURenderPassTimestampWrites },
   ): void {
     // 1. Extract bright pixels
-    this.threshold(inputTexture, commandEncoder);
+    this.threshold(inputTexture, commandEncoder, timing?.start);
     
     // 2. Downsample to create mip pyramid
     this.downsample(commandEncoder);
@@ -732,7 +759,7 @@ export class BloomSystem implements BloomSystemScratch {
     this.upsampleAndCombine(commandEncoder);
     
     // 5. Composite with original
-    this.composite(inputTexture, outputTexture, commandEncoder);
+    this.composite(inputTexture, outputTexture, commandEncoder, timing?.end);
   }
   
   /**

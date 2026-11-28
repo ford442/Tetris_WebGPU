@@ -1,9 +1,12 @@
+import type { BackgroundUniforms } from '../sceneUniforms.js';
+
 type BackgroundView = {
   backgroundPipeline: GPURenderPipeline;
   videoBackgroundPipeline: GPURenderPipeline;
   backgroundVertexBuffer: GPUBuffer;
   backgroundBindGroup: GPUBindGroup;
-  backgroundUniformBuffer: GPUBuffer;
+  /** CPU copy of the procedural-background uniforms; uploaded once per frame with everything else. */
+  backgroundUniforms: BackgroundUniforms;
   videoCoverScaleUniformBuffer: GPUBuffer;
   sampler: GPUSampler;
   useReactiveVideo: boolean;
@@ -15,14 +18,12 @@ type BackgroundView = {
 export class BackgroundRenderer {
   constructor(private readonly view: BackgroundView) {}
 
+  /** The three gradient stops. CPU-side only: the frame's single upload carries them to the GPU. */
   setThemeColors(backgroundColors: [number, number, number][]) {
-    const color = new Float32Array(3);
-    color.set(backgroundColors[0]);
-    this.view.device.queue.writeBuffer(this.view.backgroundUniformBuffer, 16, color);
-    color.set(backgroundColors[1]);
-    this.view.device.queue.writeBuffer(this.view.backgroundUniformBuffer, 32, color);
-    color.set(backgroundColors[2]);
-    this.view.device.queue.writeBuffer(this.view.backgroundUniformBuffer, 48, color);
+    const { color1, color2, color3 } = this.view.backgroundUniforms.views;
+    color1.set(backgroundColors[0]);
+    color2.set(backgroundColors[1]);
+    color3.set(backgroundColors[2]);
   }
 
   draw(passEncoder: GPURenderPassEncoder, isVideoPlaying: boolean, videoTexture: GPUExternalTexture | null) {

@@ -20,6 +20,8 @@ import type { ResolutionGovernorState } from '../webgpu/renderResolution.js';
 import type { PerfOverlay, PerfOverlayAdapterInfo } from '../webgpu/perfOverlay.js';
 import type { AutoBloomController } from '../webgpu/gpuChores/autoBloom.js';
 import type { GpuChoreRunner } from '../webgpu/gpuChores/runner.js';
+import type { BlockFragmentUniforms } from '../webgpu/shaders/block/uniforms.js';
+import type { BackgroundUniforms, ParticleComputeUniforms, SceneUniforms } from '../webgpu/sceneUniforms.js';
 
 /** Minimal particle API used by viewGameEvents across render backends. */
 export interface ParticleSystemLike {
@@ -144,6 +146,11 @@ export interface WebGPUViewHost extends ViewEventHost {
   backgroundUniformBuffer: GPUBuffer;
   fragmentUniformBuffer: GPUBuffer;
   postProcessUniformBuffer: GPUBuffer;
+  /** CPU copies of the per-frame uniform blocks (layout derived from their WGSL); one upload each per frame. */
+  fragmentUniforms: BlockFragmentUniforms;
+  sceneUniforms: SceneUniforms;
+  backgroundUniforms: BackgroundUniforms;
+  computeUniforms: ParticleComputeUniforms;
   vertexUniformBuffer_border?: GPUBuffer;
   _postProcessParams: PostProcessUniformData;
   _offscreenTextureView: GPUTextureView;

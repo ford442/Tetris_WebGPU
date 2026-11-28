@@ -7,10 +7,7 @@ import {
   setBlockTextureConfig,
 } from '../src/webgpu/blockTexture.js';
 import { createBlockShaders } from '../src/webgpu/shaders/block/blockShader.js';
-import {
-  BLOCK_FRAGMENT_UNIFORM_OFFSETS,
-  BLOCK_FRAGMENT_UNIFORM_SIZE,
-} from '../src/webgpu/shaders/block/uniforms.js';
+import { createBlockFragmentUniforms } from '../src/webgpu/shaders/block/uniforms.js';
 import { shouldEnableBackdropRefraction } from '../src/webgpu/glassRefraction.js';
 
 describe('authored glass refraction params', () => {
@@ -38,12 +35,14 @@ describe('authored glass refraction params', () => {
 });
 
 describe('backdrop refraction uniforms', () => {
-  it('adds named IOR/thickness/enable fields inside the existing 224B binding', () => {
-    const offs = BLOCK_FRAGMENT_UNIFORM_OFFSETS;
-    expect(offs.glassIor).toBe(204);
-    expect(offs.glassThickness).toBe(208);
-    expect(offs.refractEnable).toBe(212);
-    expect(BLOCK_FRAGMENT_UNIFORM_SIZE).toBe(224);
+  it('has named IOR / thickness / enable members in the derived layout, inside a 16-byte-multiple struct', () => {
+    const block = createBlockFragmentUniforms();
+    for (const f of ['glassIor', 'glassThickness', 'refractEnable'] as const) {
+      expect(block.offsets[f], f).toBeGreaterThanOrEqual(0);
+      expect(block.offsets[f] % 4, f).toBe(0);
+      expect(block.offsets[f] + 4, f).toBeLessThanOrEqual(block.size);
+    }
+    expect(block.size % 16).toBe(0);
   });
 });
 

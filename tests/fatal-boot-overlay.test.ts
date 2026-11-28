@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   showFatalWebgpuOverlay,
+  showFatalRendererStoppedOverlay,
   removeFatalWebgpuOverlay,
   FATAL_WEBGPU_OVERLAY_ID,
 } from '../src/webgpu/fatalBootOverlay.js';
@@ -109,5 +110,61 @@ describe('showFatalWebgpuOverlay / removeFatalWebgpuOverlay', () => {
       showFatalWebgpuOverlay(undefined, { ok: false, browser: 'other', reason: null, adapter: null, adapterAttempt: null, renderer: 'cpp', features: [], limits: null, presentation: null }),
     ).not.toThrow();
     expect(() => removeFatalWebgpuOverlay()).not.toThrow();
+  });
+
+  it('tells a rejected pipeline apart from "no GPU device"', () => {
+    const fakeDocument = createFakeDocument();
+    vi.stubGlobal('document', fakeDocument);
+    const container = fakeDocument.createElement();
+    const probe: WebgpuProbeResult = {
+      ok: false,
+      failedStage: 'pipeline',
+      browser: 'chrome',
+      reason: 'render pipeline "main pipeline" rejected: \'dpdx\' must only be called from uniform control flow',
+      adapter: 'swiftshader',
+      adapterAttempt: 'default',
+      renderer: 'ts',
+      features: [],
+      limits: null,
+      presentation: null,
+    };
+    showFatalWebgpuOverlay(container as unknown as HTMLElement, probe);
+    const overlay = fakeDocument.getElementById(FATAL_WEBGPU_OVERLAY_ID);
+    expect(overlay?.attributes['data-stage']).toBe('pipeline');
+    const text = JSON.stringify(overlay?.children.map((c) => c.textContent));
+    expect(text).toContain('main pipeline');
+    expect(text).toContain('got a GPU device');
+    expect(text).not.toContain('could not get a GPU device');
+  });
+
+  it('a device failure keeps the original wording and stage', () => {
+    const fakeDocument = createFakeDocument();
+    vi.stubGlobal('document', fakeDocument);
+    const container = fakeDocument.createElement();
+    showFatalWebgpuOverlay(container as unknown as HTMLElement, {
+      ok: false, failedStage: 'device', browser: 'chrome', reason: 'no-adapter', adapter: null,
+      adapterAttempt: null, renderer: 'ts', features: [], limits: null, presentation: null,
+    });
+    const overlay = fakeDocument.getElementById(FATAL_WEBGPU_OVERLAY_ID);
+    expect(overlay?.attributes['data-stage']).toBe('device');
+    expect(JSON.stringify(overlay?.children.map((c) => c.textContent))).toContain('could not get a GPU device');
+  });
+
+  it('a renderer that stopped mid-match uses the same blocking overlay, stage "runtime"', () => {
+    const fakeDocument = createFakeDocument();
+    vi.stubGlobal('document', fakeDocument);
+    const container = fakeDocument.createElement();
+    showFatalRendererStoppedOverlay(container as unknown as HTMLElement, 'createView failed');
+    const overlay = fakeDocument.getElementById(FATAL_WEBGPU_OVERLAY_ID);
+    expect(overlay).toBeTruthy();
+    expect(overlay?.attributes['role']).toBe('alertdialog');
+    expect(overlay?.attributes['data-stage']).toBe('runtime');
+    const text = JSON.stringify(overlay?.children.map((c) => c.textContent));
+    expect(text).toContain('createView failed');
+    expect(text).toContain('stopped instead of running blind');
+    // Re-showing replaces rather than stacks.
+    showFatalRendererStoppedOverlay(container as unknown as HTMLElement, 'again');
+    expect(container.children.filter((c) => c.id === FATAL_WEBGPU_OVERLAY_ID).length).toBe(2);
+    expect(fakeDocument.getElementById(FATAL_WEBGPU_OVERLAY_ID)).toBeTruthy();
   });
 });

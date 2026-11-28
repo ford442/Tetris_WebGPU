@@ -3,6 +3,30 @@
  * Procedural animated backgrounds and video background rendering.
  */
 
+/**
+ * Procedural-background uniforms. The CPU layout is derived from this text
+ * (src/webgpu/sceneUniforms.ts). Note what the previous hand-written offsets got wrong: `color3` is a
+ * vec3<f32> (12 bytes) and WGSL packs the next scalar into its tail, so `lockPercent` is at 60, not 64
+ * — every parameter after the colours was read one slot off.
+ */
+export const BACKGROUND_UNIFORMS_WGSL = `
+        struct Uniforms {
+            time: f32,
+            level: f32,
+            resolution: vec2<f32>,
+            color1: vec3<f32>,
+            color2: vec3<f32>,
+            color3: vec3<f32>,
+            lockPercent: f32,
+            warpSurge: f32,
+            ghostX: f32,     // UV space
+            ghostWidth: f32, // UV width
+            resonance: f32,
+            comboEnergy: f32,
+            _pad2: f32,
+            _pad3: f32,
+        };`;
+
 export const BackgroundShaders = () => {
     const vertex = `
         struct Output {
@@ -20,22 +44,7 @@ export const BackgroundShaders = () => {
     `;
 
     const fragment = `
-        struct Uniforms {
-            time: f32,
-            level: f32, // Offset 4
-            resolution: vec2<f32>, // Offset 8 (align 8)
-            color1: vec3<f32>, // Offset 16 (align 16)
-            color2: vec3<f32>, // Offset 32
-            color3: vec3<f32>, // Offset 48
-            lockPercent: f32, // Offset 64
-            warpSurge: f32, // Offset 68
-            ghostX: f32, // Offset 72 (UV space)
-            ghostWidth: f32, // Offset 76 (UV width)
-            resonance: f32, // Offset 80
-            comboEnergy: f32, // Offset 84
-            _pad2: f32,     // Offset 88
-            _pad3: f32,     // Offset 92
-        };
+        ${BACKGROUND_UNIFORMS_WGSL}
         @binding(0) @group(0) var<uniform> uniforms: Uniforms;
 
         @fragment

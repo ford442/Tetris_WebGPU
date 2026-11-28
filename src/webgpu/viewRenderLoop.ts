@@ -5,10 +5,10 @@
  */
 
 import * as Matrix from "gl-matrix";
-import { updateFrameUniforms } from './viewUniforms.js';
+import { updateFrameUniforms, uploadFrameUniforms } from './viewUniforms.js';
 import { postProcessUniforms } from './postProcessUniforms.js';
 import { lineClearAnimator } from '../effects/lineClearAnimation.js';
-import { BLOCK_WORLD_SIZE, BOARD_WORLD_CENTER_X, BOARD_WORLD_CENTER_Y } from './renderMetrics.js';
+import { BOARD_WORLD_CENTER_Y } from './renderMetrics.js';
 import { SPLIT_BOARD_OFFSETS } from '../versus/splitScreen.js';
 import { updateBorderAudioGlow } from './viewPlayfield.js';
 import type { WebGPUViewHost } from '../view/viewTypes.js';
@@ -94,9 +94,8 @@ export function executeRenderLoop(view: WebGPUViewHost, dt: number) {
   // Particle upload
   uploadParticles(view);
 
-  // Compute uniforms
-  updateComputeUniforms(view, dt, time);
-
+  // CPU-side uniform values for the frame (compute, scene, background, block fragment). Nothing is
+  // uploaded until uploadFrameUniforms() below, after every writer has run.
   const result = updateFrameUniforms(view, dt, time);
   const commandEncoder = result.commandEncoder;
   const passTimers = view.passTimers;
@@ -105,12 +104,13 @@ export function executeRenderLoop(view: WebGPUViewHost, dt: number) {
   const ps = view.particleSystem;
   if (ps.metrics) ps.metrics.beginDispatch();
   if (result.hasActiveParticles) {
-    const computePass = commandEncoder.beginComputePass();
-    passTimers?.beginRegion(computePass, 'particleCompute');
+    const computePass = commandEncoder.beginComputePass({
+      label: 'particle compute',
+      timestampWrites: passTimers?.passWrites('particleCompute'),
+    });
     computePass.setPipeline(view.particleComputePipeline);
     computePass.setBindGroup(0, view.particleComputeBindGroup);
     computePass.dispatchWorkgroups(Math.ceil(ps.maxParticles / 64));
-    passTimers?.endRegion(computePass, 'particleCompute');
     computePass.end();
     if (ps.metrics) ps.metrics.endDispatch(true, ps.pendingUploadCount);
   } else if (ps.metrics) {
@@ -121,18 +121,22 @@ export function executeRenderLoop(view: WebGPUViewHost, dt: number) {
   // fragment shader samples. Self-gated; only runs during the ~300ms post-clear window.
   view.dispatchLineClearAndDissolve?.(commandEncoder, clampedDt, passTimers ?? undefined);
 
-  // Update render uniforms
+  // Game-state-driven members (column heights, audio bands) and the post-process block.
   updateRenderUniforms(view, time, result);
 
-  // Refresh material slots (metallic@48, textureMix@92) — must run after frame uniforms
-  // so stale viewRenderLoop writes cannot clobber them (see viewUniforms.ts offsets).
+  // Refresh the material members (metallic .. dispersion, textureMix, glass params).
   view.updateMaterialUniforms?.();
+
+  // ONE upload per uniform block, now that every CPU writer has run. Members are written by name,
+  // so no writer can clobber another's bytes and the order above no longer matters for correctness.
+  uploadFrameUniforms(view);
 
   // Execute render passes
   executeRenderPasses(view, commandEncoder, result, passTimers ?? undefined);
 
-  passTimers?.resolveAfterSubmit(view.device, commandEncoder);
+  passTimers?.encodeResolve(commandEncoder);
   view.device.queue.submit([commandEncoder.finish()]);
+  void passTimers?.afterSubmit();
 
   // Kick the luma chore's non-blocking readback for the scan encoded above.
   // Returns immediately; the stats land a frame or two later and are consumed
@@ -297,7 +301,7 @@ function updateCameraAndUniforms(view: WebGPUViewHost, _dt: number, time: number
 
   glMatrix.mat4.lookAt(view.VIEWMATRIX, view._camEye, view._camTarget, view._camUp);
   glMatrix.mat4.multiply(view.vpMatrix, view.PROJMATRIX, view.VIEWMATRIX);
-  view.device.queue.writeBuffer(view.fragmentUniformBuffer, 16, view._camEye);
+  view.fragmentUniforms.views.eyePosition.set(view._camEye);
 }
 
 /**
@@ -316,106 +320,17 @@ function uploadParticles(view: WebGPUViewHost) {
 }
 
 /**
- * Update compute shader uniforms for particle physics
- */
-function updateComputeUniforms(view: WebGPUViewHost, dt: number, time: number) {
-  const swParams = view.visualEffects.getShockwaveParams();
-  const swCenter = view.visualEffects.shockwaveCenter;
-  const swTimer = view.visualEffects.shockwaveTimer;
-  
-  view._f32_12[0] = dt; 
-  view._f32_12[1] = time; 
-  view._f32_12[2] = swTimer; 
-  view._f32_12[3] = 0.0;
-  view._f32_12[4] = swCenter[0]; 
-  view._f32_12[5] = swCenter[1]; 
-  view._f32_12[6] = 0.0; 
-  view._f32_12[7] = 0.0;
-  view._f32_12[8] = swParams[0]; 
-  view._f32_12[9] = swParams[1]; 
-  view._f32_12[10] = swParams[2]; 
-  view._f32_12[11] = swParams[3];
-  
-  view.device.queue.writeBuffer(view.particleComputeUniformBuffer, 0, view._f32_12);
-}
-
-/**
  * Update per-frame GPU uniforms for rendering
  */
 function updateRenderUniforms(view: WebGPUViewHost, time: number, result: FrameUniforms) {
-  // Particle uniforms
-  view.device.queue.writeBuffer(view.particleUniformBuffer, 0, view.vpMatrix as Float32Array);
-  view._f32_1[0] = time;
-  view.device.queue.writeBuffer(view.particleUniformBuffer, 64, view._f32_1);
-
-  // Ghost piece projection
-  let ghostX = -100.0, ghostWidth = 0.0, ghostUVX = -1.0, ghostUVW = 0.0;
-  if (view.state?.activePiece) {
-    const widthInBlocks = view.state.activePiece.blocks[0].length;
-    const gridCenterX = view.state.activePiece.x + widthInBlocks / 2.0;
-    ghostX = gridCenterX * BLOCK_WORLD_SIZE;
-    ghostWidth = widthInBlocks * BLOCK_WORLD_SIZE;
-    const camZ = 75.0;
-    const fov = (35 * Math.PI) / 180;
-    const visibleHeight = 2.0 * Math.tan(fov / 2.0) * camZ;
-    const visibleWidth = visibleHeight * (view.canvasWebGPU.width / view.canvasWebGPU.height);
-    ghostUVX = 0.5 + (ghostX - BOARD_WORLD_CENTER_X) / visibleWidth;
-    ghostUVW = ghostWidth / visibleWidth;
-  }
-  
-  let lockPercent = 0.0;
-  if (view.state?.lockTimer !== undefined && view.state?.lockDelayTime) {
-    lockPercent = Math.min(view.state.lockTimer / view.state.lockDelayTime, 1.0);
-  }
-
-  view._f32_1[0] = ghostX;
-  view.device.queue.writeBuffer(view.particleUniformBuffer, 68, view._f32_1);
-  view._f32_1[0] = ghostWidth;
-  view.device.queue.writeBuffer(view.particleUniformBuffer, 72, view._f32_1);
-  view._f32_1[0] = view.visualEffects.warpSurge;
-  view.device.queue.writeBuffer(view.particleUniformBuffer, 76, view._f32_1);
-  view._f32_1[0] = lockPercent;
-  view.device.queue.writeBuffer(view.particleUniformBuffer, 80, view._f32_1);
-
-  // Grid radial ripple uniforms (epicenter + wave time for 500ms lock ripple)
-  // Written to shared particleUniformBuffer (offsets 84/92 fit in 96B buffer)
-  view._f32_2[0] = view.visualEffects.gridRippleCenter[0] || 0.0;
-  view._f32_2[1] = view.visualEffects.gridRippleCenter[1] || 0.0;
-  view.device.queue.writeBuffer(view.particleUniformBuffer, 84, view._f32_2);
-  view._f32_1[0] = view.visualEffects.gridRippleTime || 0.0;
-  view.device.queue.writeBuffer(view.particleUniformBuffer, 92, view._f32_1);
-
-  // Background uniforms
-  view._f32_1[0] = time;
-  view.device.queue.writeBuffer(view.backgroundUniformBuffer, 0, view._f32_1);
-  view._f32_1[0] = view.visualEffects.currentLevel;
-  view.device.queue.writeBuffer(view.backgroundUniformBuffer, 4, view._f32_1);
-  view._f32_2[0] = view.canvasWebGPU.width; 
-  view._f32_2[1] = view.canvasWebGPU.height;
-  view.device.queue.writeBuffer(view.backgroundUniformBuffer, 8, view._f32_2);
-  view._f32_1[0] = lockPercent;
-  view.device.queue.writeBuffer(view.backgroundUniformBuffer, 64, view._f32_1);
-  view._f32_1[0] = view.visualEffects.warpSurge;
-  view.device.queue.writeBuffer(view.backgroundUniformBuffer, 68, view._f32_1);
-  view._f32_1[0] = ghostUVX;
-  view.device.queue.writeBuffer(view.backgroundUniformBuffer, 72, view._f32_1);
-  view._f32_1[0] = ghostUVW;
-  view.device.queue.writeBuffer(view.backgroundUniformBuffer, 76, view._f32_1);
-  view._f32_1[0] = view.visualEffects.backgroundResonance || 0.0;
-  view.device.queue.writeBuffer(view.backgroundUniformBuffer, 80, view._f32_1);
-
-  view._f32_1[0] = view.visualEffects.comboEnergy;
-  view.device.queue.writeBuffer(view.backgroundUniformBuffer, 84, view._f32_1);
-
-  // Fragment block uniforms (time@32, glitch@36, movementFlash@96, magnet@104, etc.)
-  // are written in viewUniforms.updateFrameUniforms with pbrBlocks.ts layout.
-  // Do NOT write time/glitch at byte 48 — that slot is metallic in FragmentUniforms.
+  // The particle/scene, background and fragment blocks are written once, by name, in
+  // viewUniforms.updateFrameUniforms (they used to be written here too, last write winning).
 
   if (view.reactiveVideoBackground?.isSeaCreatureLevel) {
     view.jellyfishSystem.update(result.dt, result.time);
   }
 
-  // Post-process uniforms
+  // Post-process uniforms (+ the game-state members of the block fragment uniforms)
   updatePostProcessUniforms(view, time);
 }
 
@@ -529,33 +444,32 @@ function updatePostProcessUniforms(view: WebGPUViewHost, time: number) {
   view._postProcessParams.lineClearLaserY = laserY as [number, number, number, number];
   view._postProcessParams.lineClearLaserIntensity = view.visualEffects.lineClearLaserIntensity || 0;
 
-  // Column heights (topmost row index per column, 0=top of board) for simple depth-based
-  // soft shadows in pbrBlocks shader. Written directly here (per task) at 144+; no hot allocs
-  // (reuse _f32_1). Reuses the pf already scanned above for dangerLevel.
+  // Column heights (topmost row index per column, 0=top of board) for the depth-based soft shadows
+  // in the block shader. `columnHeights` is an array<vec4f, 3>: its 12 floats are indexed by column,
+  // so the view is indexed the same way (the layout detail lives in the WGSL, not here).
+  // Reuses the pf already scanned above for dangerLevel.
   if (pf && pf.length === 20) {
+    const columnHeights = view.fragmentUniforms.views.columnHeights;
     for (let c = 0; c < 10; c++) {
       let top = 20.0;
       for (let r = 0; r < 20; r++) {
         if (pf[r][c] !== 0) {
-          top = r;  // row index as f32 for uniform array
+          top = r;
           break;
         }
       }
-      view._f32_1[0] = top;  // number (coerces to f32 on write)
-      view.device.queue.writeBuffer(view.fragmentUniformBuffer, 144 + c * 4, view._f32_1);
+      columnHeights[c] = top;
     }
   }
 
   // Audio frequency bands (from reactiveMusic analyser) for border glow pulsing.
-  // bass -> left/right, mid -> bottom, treble -> top. Written at 184+ (fits in 224B fragment buffer).
+  // bass -> left/right, mid -> bottom, treble -> top.
   if (view.reactiveMusicSystem && typeof view.reactiveMusicSystem.getFrequencyBands === 'function') {
     const bands = view.reactiveMusicSystem.getFrequencyBands();
-    view._f32_1[0] = bands.bass || 0;
-    view.device.queue.writeBuffer(view.fragmentUniformBuffer, 184, view._f32_1);
-    view._f32_1[0] = bands.mid || 0;
-    view.device.queue.writeBuffer(view.fragmentUniformBuffer, 188, view._f32_1);
-    view._f32_1[0] = bands.treble || 0;
-    view.device.queue.writeBuffer(view.fragmentUniformBuffer, 192, view._f32_1);
+    const frag = view.fragmentUniforms.views;
+    frag.bassLevel[0] = bands.bass || 0;
+    frag.midLevel[0] = bands.mid || 0;
+    frag.trebleLevel[0] = bands.treble || 0;
 
     // NEON BRICKLAYER: Add music reactivity to chromatic aberration
     view._postProcessParams.chromaticIntensity += (bands.bass || 0.0) * 0.8 + (bands.mid || 0.0) * 0.3;
@@ -664,8 +578,9 @@ function renderMainPass(
   result: FrameUniforms,
   passTimers?: WebGPUViewHost['passTimers'],
 ) {
+  // One render pass holds the board and the particle draw, so one 'mainPass' region times both.
+  view._mainPassDescriptor.timestampWrites = passTimers?.passWrites('mainPass');
   const passEncoder = commandEncoder.beginRenderPass(view._mainPassDescriptor);
-  passTimers?.beginRegion(passEncoder, 'mainBlocks');
 
   const split = view.splitScreen?.active && view.splitScreen.stateB;
   if (!split) {
@@ -688,16 +603,12 @@ function renderMainPass(
     }
   }
 
-  passTimers?.endRegion(passEncoder, 'mainBlocks');
-
   // Particles (only if active and enabled)
   if (view.useParticles !== false && result.hasActiveParticles) {
-    passTimers?.beginRegion(passEncoder, 'particleDraw');
     passEncoder.setPipeline(view.particlePipeline);
     passEncoder.setBindGroup(0, view.particleRenderBindGroup);
     passEncoder.setVertexBuffer(0, view.particleStorageBuffer);
     passEncoder.draw(6, view.particleSystem.maxParticles, 0, 0);
-    passTimers?.endRegion(passEncoder, 'particleDraw');
   }
 
   passEncoder.end();
@@ -776,8 +687,7 @@ function updatePerfOverlay(
       regions: {
         particleCompute: 0,
         dissolveCompute: 0,
-        mainBlocks: 0,
-        particleDraw: 0,
+        mainPass: 0,
         postProcess: 0,
         bloom: 0,
       },

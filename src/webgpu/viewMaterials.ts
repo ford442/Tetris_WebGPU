@@ -6,14 +6,15 @@ import type { Piece } from '../game/pieces.js';
 import { themes, type ThemeColors } from './themes.js';
 import { Materials } from './materials.js';
 import { renderLogger } from '../utils/logger.js';
-import { getGlassParams, getGlassRefractionParams, glassParamsToVec4 } from './blockTexture.js';
+import { getGlassRefractionParams, writeGlassParams } from './blockTexture.js';
 import {
   getAuthoredBlockMaterial,
   materialParamsToFloat32Array,
   MaterialDebugView,
   type MaterialDebugViewName,
 } from './blockMaterial.js';
-import { BLOCK_FRAGMENT_UNIFORM_OFFSETS } from './shaders/block/bindings.js';
+import type { BlockFragmentUniforms } from './shaders/block/uniforms.js';
+import type { BackgroundUniforms } from './sceneUniforms.js';
 
 export interface MaterialViewLike {
   device: GPUDevice;
@@ -22,11 +23,10 @@ export interface MaterialViewLike {
   /** Screen-space backdrop refraction on the glass path (quality/adaptive gated). */
   backdropRefractionEnabled?: boolean;
   currentMaterial: any;
-  fragmentUniformBuffer: GPUBuffer;
-  materialUniformBuffer: GPUBuffer;
-  backgroundUniformBuffer: GPUBuffer;
-  _f32_3: Float32Array;
-  _materialUniforms: Float32Array;
+  /** CPU copy of the block fragment uniforms; uploaded once per frame by viewUniforms.ts. */
+  fragmentUniforms: BlockFragmentUniforms;
+  /** CPU copy of the procedural-background uniforms (theme gradient stops live here). */
+  backgroundUniforms: BackgroundUniforms;
   useWireframe: boolean;
   authoredBlockTextureLoaded?: boolean;
   /** AuthoredMaterialParams uniform buffer (@binding(14)). */
@@ -46,10 +46,11 @@ export function setMaterialTheme(view: MaterialViewLike, _themeName?: string, _p
   updateMaterialUniforms(view);
 
   const bgColors = view.currentTheme.backgroundColors;
-  if (bgColors && view.backgroundUniformBuffer) {
-    view._f32_3.set(bgColors[0]); view.device.queue.writeBuffer(view.backgroundUniformBuffer, 16, view._f32_3);
-    view._f32_3.set(bgColors[1]); view.device.queue.writeBuffer(view.backgroundUniformBuffer, 32, view._f32_3);
-    view._f32_3.set(bgColors[2]); view.device.queue.writeBuffer(view.backgroundUniformBuffer, 48, view._f32_3);
+  if (bgColors && view.backgroundUniforms) {
+    const { color1, color2, color3 } = view.backgroundUniforms.views;
+    color1.set(bgColors[0]);
+    color2.set(bgColors[1]);
+    color3.set(bgColors[2]);
   }
 
   renderLogger.info('Using imageSampled material (block.png)');
@@ -59,60 +60,41 @@ function getMaterialTypeIndex(): number {
   return 0;
 }
 
+/**
+ * Material members of the block fragment uniforms, written by name into the CPU block (no offsets, no
+ * per-field uploads). Runs every frame, so it allocates nothing; the frame's single upload is
+ * `uploadFrameUniforms` in viewUniforms.ts. `refractEnable` is NOT written here: it is per-frame
+ * state (adaptive quality) owned by updateFrameUniforms.
+ */
 export function updateMaterialUniforms(view: MaterialViewLike) {
   if (!view.device || !view.currentMaterial) return;
 
   const m = view.currentMaterial;
-  const offs = BLOCK_FRAGMENT_UNIFORM_OFFSETS;
+  const f = view.fragmentUniforms.views;
 
-  view._materialUniforms[0] = m.metallic;
-  view._materialUniforms[1] = m.roughness;
-  view._materialUniforms[2] = m.transmission;
-  view._materialUniforms[3] = m.ior;
-  view._materialUniforms[4] = m.subsurface;
-  view._materialUniforms[5] = m.clearcoat;
-  view._materialUniforms[6] = m.anisotropic;
-  view._materialUniforms[7] = m.dispersion;
-  view.device.queue.writeBuffer(
-    view.fragmentUniformBuffer,
-    offs.metallic,
-    view._materialUniforms.subarray(0, 8),
-  );
+  f.metallic[0] = m.metallic;
+  f.roughness[0] = m.roughness;
+  f.transmission[0] = m.transmission;
+  f.ior[0] = m.ior;
+  f.subsurface[0] = m.subsurface;
+  f.clearcoat[0] = m.clearcoat;
+  f.anisotropic[0] = m.anisotropic;
+  f.dispersion[0] = m.dispersion;
+  f.materialType[0] = getMaterialTypeIndex();
 
-  const materialTypeIndex = getMaterialTypeIndex();
-  view.device.queue.writeBuffer(
-    view.fragmentUniformBuffer,
-    offs.materialType,
-    new Uint32Array([materialTypeIndex]),
-  );
+  // Authored block.png path: shader gates on textureMix > 0.8 (see fragmentMain.wgsl).
+  f.textureMix[0] = view.authoredBlockTextureLoaded ? 0.94 : 0.55;
+  f.enablePBR[0] = view.usePremiumMaterials ? 1.0 : 0.0;
 
-  // Authored block.png path: shader gates on textureMix > 0.8 (see fragmentMain.wgsl.ts).
-  const textureMix = view.authoredBlockTextureLoaded ? 0.94 : 0.55;
-  const enablePBR = view.usePremiumMaterials ? 1.0 : 0.0;
-  const scratch = new Float32Array(1);
-  scratch[0] = enablePBR;
-  view.device.queue.writeBuffer(view.fragmentUniformBuffer, offs.enablePBR, scratch);
-  scratch[0] = textureMix;
-  view.device.queue.writeBuffer(view.fragmentUniformBuffer, offs.textureMix, scratch);
+  // Authored glass opacity curve (x = min, y = max, z = fresnel power).
+  writeGlassParams(f.glassParams);
 
-  // Authored glass opacity curve — GlassParams at byte offset 120 (not a reserved slot).
-  const glassParams = glassParamsToVec4(getGlassParams());
-  view.device.queue.writeBuffer(view.fragmentUniformBuffer, offs.glassParams, glassParams);
+  // Authored crystal refraction: IOR and thickness. (Clamped to what the shader can use.)
+  const refraction = getGlassRefractionParams();
+  f.glassIor[0] = refraction.ior;
+  f.glassThickness[0] = refraction.thickness;
 
   writeMaterialParams(view);
-
-  // Authored crystal refraction — named uniforms, written as one contiguous
-  // vec3-worth of floats at glassIor/glassThickness/refractEnable (204/208/212).
-  const refraction = getGlassRefractionParams();
-  view.device.queue.writeBuffer(
-    view.fragmentUniformBuffer,
-    offs.glassIor,
-    new Float32Array([
-      refraction.ior,
-      refraction.thickness,
-      view.backdropRefractionEnabled === false ? 0.0 : 1.0,
-    ]),
-  );
 }
 
 /**
@@ -125,12 +107,19 @@ export function writeMaterialParams(view: MaterialViewLike): void {
   view.device.queue.writeBuffer(
     view.materialParamsBuffer,
     0,
-    materialParamsToFloat32Array(getAuthoredBlockMaterial(), {
-      materialMapEnabled: view.authoredMaterialMapLoaded === true,
-      debugView: view.materialDebugView ?? 0,
-    }),
+    materialParamsToFloat32Array(
+      getAuthoredBlockMaterial(),
+      {
+        materialMapEnabled: view.authoredMaterialMapLoaded === true,
+        debugView: view.materialDebugView ?? 0,
+      },
+      MATERIAL_PARAMS_SCRATCH,
+    ),
   );
 }
+
+/** Reused by every call: the upload is synchronous, so one shared array is safe and allocation-free. */
+const MATERIAL_PARAMS_SCRATCH = new Float32Array(12);
 
 /** Dev material inspector: albedo / metal / glass / roughness / normals / final. */
 export function setMaterialDebugView(
@@ -146,11 +135,9 @@ export function cycleTheme(view: MaterialViewLike) {
 }
 
 export function setWireframe(view: MaterialViewLike, enabled: boolean) {
+  // Only the flag: the shader has no wireframe member. This used to write the flag to byte 104 of
+  // the fragment uniforms — `magnetWorldX` — which the next frame overwrote.
   view.useWireframe = !!enabled;
-  if (view.device && view.fragmentUniformBuffer) {
-    const scratch = new Float32Array([enabled ? 1.0 : 0.0]);
-    view.device.queue.writeBuffer(view.fragmentUniformBuffer, 104, scratch);
-  }
 }
 
 export function renderPiece(

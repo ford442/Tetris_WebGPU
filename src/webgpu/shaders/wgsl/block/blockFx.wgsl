@@ -106,8 +106,8 @@ fn applyBlockFx(
             // Additional darkening term, subtle, only for solid placed blocks (ghosts early-return before).
             {
                 let colF = floor(vWorldPos.x / 2.2 + 0.0001);
-                let col = i32(clamp(colF, 0.0, 9.0));
-                let topRow = fUniforms.columnHeights[col];
+                let col = u32(clamp(colF, 0.0, 9.0));
+                let topRow = fUniforms.columnHeights[col / 4u][col % 4u];
                 let myRow = floor(-vWorldPos.y / 2.2 + 0.0001);
                 let vDepth = myRow - topRow;
                 if (topRow >= 0.0 && vDepth > 0.5) {

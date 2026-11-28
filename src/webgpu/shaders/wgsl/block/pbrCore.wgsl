@@ -27,11 +27,29 @@ fn fresnelSchlickRoughness(cosTheta: f32, F0: vec3f, roughness: f32) -> vec3f {
     let oneMinusR = vec3f(1.0 - roughness);
     return F0 + (max(oneMinusR, F0) - F0) * (c2 * c2 * c1);
 }
-fn tangentFromUv(worldPos: vec3f, uv: vec2f, N: vec3f) -> vec3f {
-    let dp1 = dpdx(worldPos);
-    let dp2 = dpdy(worldPos);
-    let duv1 = dpdx(uv);
-    let duv2 = dpdy(uv);
+/// Screen-space derivatives of the shaded surface, sampled ONCE per fragment.
+///
+/// `dpdx`/`dpdy` must run in uniform control flow, and every shading helper below is reached
+/// through branches on per-pixel values (the authored/fallback split depends on the fragment's
+/// world position). So the fragment entry point calls `surfaceDerivatives()` as its very first
+/// statement, before any branch, and the helpers take the result instead of the builtins.
+/// Never call `dpdx`/`dpdy`/`dpdxFine`/... from a helper in this file or authoredMaterial.wgsl.
+struct SurfaceDerivatives {
+    dPdx  : vec3f,   // d(worldPos)/dx
+    dPdy  : vec3f,   // d(worldPos)/dy
+    dUVdx : vec2f,   // d(uv)/dx
+    dUVdy : vec2f,   // d(uv)/dy
+};
+
+/// MUST be called from uniform control flow: the first statement of the fragment entry point.
+fn surfaceDerivatives(worldPos: vec3f, uv: vec2f) -> SurfaceDerivatives {
+    return SurfaceDerivatives(dpdx(worldPos), dpdy(worldPos), dpdx(uv), dpdy(uv));
+}
+fn tangentFromUv(surf: SurfaceDerivatives, N: vec3f) -> vec3f {
+    let dp1 = surf.dPdx;
+    let dp2 = surf.dPdy;
+    let duv1 = surf.dUVdx;
+    let duv2 = surf.dUVdy;
     let det = duv1.x * duv2.y - duv1.y * duv2.x;
     var T: vec3f;
     if (abs(det) > 1e-8) {
@@ -52,9 +70,9 @@ fn tangentFromUv(worldPos: vec3f, uv: vec2f, N: vec3f) -> vec3f {
     }
     return T;
 }
-fn anisotropicSpecular(V: vec3f, L: vec3f, N: vec3f, roughness: f32, aniso: f32, worldPos: vec3f, uv: vec2f) -> f32 {
+fn anisotropicSpecular(V: vec3f, L: vec3f, N: vec3f, roughness: f32, aniso: f32, surf: SurfaceDerivatives) -> f32 {
     let H = normalize(V + L);
-    let T = tangentFromUv(worldPos, uv, N);
+    let T = tangentFromUv(surf, N);
     let B = normalize(cross(N, T));
     let ToH = dot(T, H);
     let BoH = dot(B, H);

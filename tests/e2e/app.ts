@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { PNG } from 'pngjs';
 
 import type { FrameFixture } from './frameFixture.js';
 import { classifyConsole, type RendererId } from './knownIssues.js';
@@ -55,9 +56,24 @@ export function expectConsole(renderer: RendererId, log: ConsoleLog): void {
   ).toEqual([]);
 }
 
+/**
+ * The TS WebGPU renderer presents OFFSCREEN in this suite (`?present=offscreen`, src/webgpu/offscreenPresent.ts).
+ *
+ * Playwright's software adapter (headless SwiftShader) can configure a WebGPU canvas but cannot back one:
+ * the first `getCurrentTexture()` logs "Could not find SharedImageBackingFactory ... WebgpuSwapChainTexture",
+ * the GPU process drops the device ("A valid external Instance reference no longer exists") and the page can
+ * crash. Nothing about rendering changes except where the last pass writes; frames are read back through the
+ * ordinary capture path. A test that wants the real canvas path passes `query: { present: 'canvas' }`.
+ */
+function usesOffscreenPresent(options: BootOptions): boolean {
+  const r = options.renderer ?? 'auto';
+  return (r === 'webgpu' || r === 'auto') && !options.query?.present;
+}
+
 export function bootUrl(options: BootOptions, seed = FRAME_FIXTURE.seed): string {
   const params = new URLSearchParams();
   if (options.renderer && options.renderer !== 'auto') params.set('renderer', options.renderer);
+  if (usesOffscreenPresent(options)) params.set('present', 'offscreen');
   if (options.deterministic) {
     params.set('deterministic', '1');
     params.set('seed', String(seed));
@@ -65,6 +81,36 @@ export function bootUrl(options: BootOptions, seed = FRAME_FIXTURE.seed): string
   for (const [k, v] of Object.entries(options.query ?? {})) params.set(k, v);
   const q = params.toString();
   return q ? `?${q}` : '';
+}
+
+/**
+ * Make the boot fail the way a broken shader does: the block fragment shader gets a syntax error, so its
+ * pipeline is invalid. Installed before the page loads; only the `@fragment` entry of the block shader is
+ * touched (it is the only module that declares `fn main(@location(0) vWorldPos`), so the rest of the
+ * renderer is healthy and a blank board is the only symptom a player would get without the fatal overlay.
+ */
+export async function breakBlockPipeline(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const original = GPUDevice.prototype.createShaderModule;
+    GPUDevice.prototype.createShaderModule = function (descriptor: GPUShaderModuleDescriptor) {
+      if (descriptor.code.includes('vWorldPos : vec4f') && descriptor.code.includes('@fragment')) {
+        return original.call(this, { ...descriptor, code: descriptor.code.replace('@fragment', '@fragmen') });
+      }
+      return original.call(this, descriptor);
+    };
+  });
+}
+
+/**
+ * After boot, make every command encoder throw (what the first frame did when `writeTimestamp` was
+ * unavailable): the renderer is alive at boot and then fails every frame.
+ */
+export async function breakRendererAfterBoot(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    GPUDevice.prototype.createCommandEncoder = function () {
+      throw new Error('e2e: injected renderer failure');
+    };
+  });
 }
 
 export async function boot(page: Page, options: BootOptions = {}): Promise<void> {
@@ -201,8 +247,13 @@ export async function captureFrame(
 ): Promise<Buffer | null> {
   const page = await context.newPage();
   try {
+    if (renderer === 'webgpu') await lockQuality(page);
     await boot(page, { renderer, deterministic: true });
     if ((await page.locator(`#${FATAL_OVERLAY_ID}`).count()) > 0) return null;
+    if (renderer === 'webgpu') {
+      // No presented frame exists to screenshot (see usesOffscreenPresent): read the offscreen target back.
+      return cropPng(await captureWebgpuCanvas(page, board), BOARD_CLIP);
+    }
     await waitForVideoFrames(page);
     await showBoard(page, board);
     await advance(page, 1500);
@@ -210,4 +261,94 @@ export async function captureFrame(
   } finally {
     await page.close();
   }
+}
+
+
+/** Adaptive quality / the resolution governor react to SwiftShader's slow frames and would change the backing size mid-run. */
+const LOCK_QUALITY_SETTINGS = { version: 1, adaptiveQuality: false, lockQuality: true } as const;
+
+/**
+ * Draw `board` with the TS WebGPU renderer and read the frame back as a PNG of the whole canvas.
+ *
+ * SwiftShader executes a 720p frame in about a second while the rAF loop submits sixty a second, so a free-running
+ * loop leaves an unbounded backlog and a readback never completes. The game loop is paused and exactly three frames are
+ * driven by hand (two to settle, one to capture), each awaited. The start-of-game level-up surge decays with
+ * `exp(-t / 0.66 s)` and the post shader's inversion saturates while it is above 1 (a flat 50% grey), so the effect
+ * clock is advanced on the CPU first: that costs no GPU frames.
+ */
+export async function captureWebgpuCanvas(page: Page, board: 'fixture' | 'empty'): Promise<Buffer> {
+  await page.evaluate(() => (window as unknown as { controller: { pause(): void } }).controller.pause());
+  const b64 = await page.evaluate(
+    async ({ fixture, which }) => {
+      const w = window as unknown as {
+        game: { reset(o: { seed: number }): void; playfield: Int8Array; activPiece: Record<string, unknown>; getState(): unknown };
+        view: {
+          state: unknown;
+          render(dt: number): void;
+          captureFrame(): Promise<Blob>;
+          device: GPUDevice;
+          visualEffects: { updateEffects(dt: number): void };
+        };
+      };
+      const { game: g, view: v } = w;
+      g.reset({ seed: fixture.seed });
+      g.playfield.fill(0);
+      if (which === 'fixture') {
+        g.playfield.set(fixture.playfield);
+        Object.assign(g.activPiece, {
+          type: fixture.piece.type,
+          x: fixture.piece.x,
+          y: fixture.piece.y,
+          rotation: fixture.piece.rotation,
+          blocks: fixture.piece.blocks,
+          _bounds: undefined,
+        });
+      }
+      v.visualEffects.updateEffects(10);
+      const draw = async (): Promise<void> => {
+        v.state = g.getState();
+        v.render(1 / 60);
+        await v.device.queue.onSubmittedWorkDone();
+      };
+      await draw();
+      await draw();
+      const captured = v.captureFrame();
+      await draw();
+      const buf = new Uint8Array(await (await captured).arrayBuffer());
+      let s = '';
+      for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      return btoa(s);
+    },
+    { fixture: FRAME_FIXTURE, which: board },
+  );
+  return Buffer.from(b64, 'base64');
+}
+
+/** Crop a PNG to `clip` (CSS px == canvas px at the suite's DPR 1). */
+export function cropPng(png: Buffer, clip: { x: number; y: number; width: number; height: number }): Buffer {
+  const src = PNG.sync.read(png);
+  const out = new PNG({ width: clip.width, height: clip.height });
+  PNG.bitblt(src, out, clip.x, clip.y, clip.width, clip.height, 0, 0);
+  return PNG.sync.write(out);
+}
+
+/** The settings that stop the quality governor from resizing the backing store while a golden is captured. */
+export async function lockQuality(page: Page): Promise<void> {
+  await page.addInitScript((settings) => {
+    localStorage.setItem('tetris_settings', JSON.stringify(settings));
+  }, LOCK_QUALITY_SETTINGS);
+}
+
+/**
+ * For tests that let the game loop free-run in real time (the piece falls, the clock runs...): a cheap
+ * render so the software GPU is not buried. A SwiftShader frame at 720p and default quality takes about a
+ * second while rAF submits sixty a second, and that backlog is still draining when the NEXT test boots a page
+ * on the same GPU process, which then takes tens of seconds to start. Low quality at 640x360 is roughly
+ * twenty times cheaper per frame; it still boots, compiles and runs every pipeline the board needs.
+ */
+export async function cheapFrames(page: Page): Promise<void> {
+  await page.setViewportSize({ width: 640, height: 360 });
+  await page.addInitScript(() => {
+    localStorage.setItem('tetris_settings', JSON.stringify({ version: 1, quality: 'low', adaptiveQuality: false, lockQuality: true }));
+  });
 }

@@ -31,6 +31,8 @@ fn shadeAuthoredBlock(
     vUV: vec2f,
     vClipPos: vec4f,
     vColor: vec4f,
+    /// Derivatives sampled at the top of the entry point (this runs in non-uniform flow).
+    surf: SurfaceDerivatives,
     time: f32,
 ) -> AuthoredShading {
     var finalColor : vec3f;
@@ -46,7 +48,7 @@ fn shadeAuthoredBlock(
                     let NdotHcl = max(NdotH, 0.0);
                     var specDirect = 0.0;
                     if (anisoAmt > 0.05) {
-                        specDirect = anisotropicSpecular(V, L, N, pixelRough, anisoAmt, vWorldPos.xyz, vUV);
+                        specDirect = anisotropicSpecular(V, L, N, pixelRough, anisoAmt, surf);
                     } else {
                         let D = distributionGGX(NdotHcl, pixelRough);
                         let G = geometrySmith(NdotV, NdotL, pixelRough);
@@ -108,12 +110,13 @@ fn shadeAuthoredBlock(
 
                 }
 
-                // Gold frame opaque; glass center from CPU GlassParams (min/max/fresnelPower).
+                // Gold frame opaque; glass center from the authored glass curve (glassParams: x = min,
+                // y = max, z = fresnel power).
                 let glassOpacity = authoredGlassOpacity(
                     NdotV,
-                    fUniforms.glassParams.min,
-                    fUniforms.glassParams.max,
-                    fUniforms.glassParams.fresnelPower,
+                    fUniforms.glassParams.x,
+                    fUniforms.glassParams.y,
+                    fUniforms.glassParams.z,
                 );
                 finalAlpha = mix(1.0, glassOpacity, glassMaskAlpha);
 

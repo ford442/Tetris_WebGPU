@@ -14,6 +14,7 @@ import {
   showComboMilestone as showComboMilestoneDom,
 } from "./controller/hudBridge.js";
 import { startGameLoop, stopGameLoop } from "./controller/gameLoop.js";
+import { showFatalRendererStoppedOverlay } from "./webgpu/fatalBootOverlay.js";
 import { applyKeyDownAction, releaseKey, type Action } from "./controller/keyboard.js";
 import { runHardDrop } from "./controller/hardDropFlow.js";
 import { emitSoftDropTrail } from "./controller/softDropFx.js";
@@ -66,6 +67,8 @@ export default class Controller {
 
   // Visual juice: Hit-stop presentation freeze
   hitStopFrames: number = 0;
+  /** Consecutive frames whose render threw (see controller/gameLoop.ts `present`). */
+  presentationFailures: number = 0;
   bufferedMoveAction: 'left' | 'right' | null = null;
   bufferedMoveActionTime: number = 0;
   // Split buffer windows for better input precision:
@@ -496,6 +499,13 @@ export default class Controller {
 
   gameLoop(): void {
     startGameLoop(this);
+  }
+
+  /** The renderer keeps throwing (controller/gameLoop.ts `present`): stop the match behind an overlay. */
+  onPresentationFatal(err: unknown): void {
+    stopGameLoop(this);
+    this.soundManager.musicManager.pause();
+    showFatalRendererStoppedOverlay(document.body, err instanceof Error ? err.message : String(err));
   }
 
   updateComboDisplay(combo: number): void {

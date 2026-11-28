@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   BlockShaders,
@@ -5,13 +7,12 @@ import {
   createBlockShaders,
   PBRBlockShaders,
   BLOCK_PIPELINE_BINDINGS,
-  BLOCK_FRAGMENT_UNIFORM_OFFSETS,
-  BLOCK_FRAGMENT_UNIFORM_SIZE,
+  BLOCK_FRAGMENT_FIELDS,
+  createBlockFragmentUniforms,
   createBlockBindGroupEntries,
   assertBlockShaderBindings,
 } from '../src/webgpu/shaders/index.js';
 import { VideoBackgroundShader, VideoBackgroundShaders, ParticleShaders } from '../src/webgpu/shaders/index.js';
-import { UNIFORM_BUFFER_SIZES } from '../src/config/renderConfig.js';
 
 describe('shader module facade exports', () => {
   it('exposes a single block shader factory from the modular shader index', () => {
@@ -48,17 +49,20 @@ describe('authoritative block shader structure', () => {
     expect(fragment).not.toContain('applyMaterialParticleInteraction');
   });
 
-  it('keeps CPU uniform buffer size aligned with WGSL struct', () => {
-    expect(UNIFORM_BUFFER_SIZES.FRAGMENT).toBe(BLOCK_FRAGMENT_UNIFORM_SIZE);
-    expect(BLOCK_FRAGMENT_UNIFORM_SIZE).toBe(224);
-    expect(Object.keys(BLOCK_FRAGMENT_UNIFORM_OFFSETS).length).toBeGreaterThan(20);
+  it('sizes the CPU block from the WGSL struct, not a literal', () => {
+    const block = createBlockFragmentUniforms();
+    // The struct's own size (explicit `_pad*` members end it on a 16-byte boundary).
+    expect(block.size).toBe(224);
+    expect(block.size % 16).toBe(0);
+    expect(block.arrayBuffer.byteLength).toBe(block.size);
+    expect(BLOCK_FRAGMENT_FIELDS.length).toBeGreaterThan(20);
   });
 
   it('createBlockBindGroupEntries supplies every active pipeline binding', () => {
     const dummyTex = { createView: () => ({}) } as unknown as GPUTexture;
     const entries = createBlockBindGroupEntries({
       vertexUniformBuffer: {} as GPUBuffer,
-      fragmentUniformBuffer: {} as GPUBuffer,
+      fragmentUniformBuffer: { size: 224 } as GPUBuffer,
       blockTexture: dummyTex,
       blockSamplerColor: {} as GPUSampler,
       blockSamplerMask: {} as GPUSampler,
@@ -82,5 +86,37 @@ describe('authoritative block shader structure', () => {
     expect(fragment).toContain('iblSpecular');
     expect(fragment).toContain('clearcoatSpecular');
     expect(fragment).not.toContain('clamp(finalColor');
+  });
+});
+
+describe('derivative builtins stay at the top of the fragment entry point', () => {
+  // dpdx/dpdy/fwidth (and textureSample) must run in UNIFORM control flow. The shading helpers are reached
+  // through branches on per-pixel values, so they take a `SurfaceDerivatives` computed once at the top of
+  // `main` instead of calling the builtins themselves. A helper that calls them directly compiles only until
+  // someone calls it from a branch — which is how the block shader stopped compiling in Chromium.
+  const dir = join(process.cwd(), 'src/webgpu/shaders/wgsl/block');
+  const strip = (t: string) => t.replace(/\/\/[^\n]*/g, '');
+
+  it('only surfaceDerivatives() calls dpdx/dpdy/fwidth in the block WGSL', () => {
+    const offenders: string[] = [];
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.wgsl'))) {
+      const text = strip(readFileSync(join(dir, file), 'utf8'));
+      // Drop the body of surfaceDerivatives itself, then nothing may call a derivative builtin.
+      const withoutAllowed = text.replace(/fn surfaceDerivatives\([^)]*\)[^{]*\{[^}]*\}/, '');
+      if (/\b(dpdx|dpdy|dpdxFine|dpdyFine|dpdxCoarse|dpdyCoarse|fwidth)\s*\(/.test(withoutAllowed)) offenders.push(file);
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('the fragment entry point takes the derivatives as its first statement', () => {
+    const text = strip(readFileSync(join(dir, 'fragmentMain.wgsl'), 'utf8'));
+    const body = text.slice(text.indexOf('fn main('));
+    const firstStatement = body.slice(body.indexOf('{') + 1).trim().split('\n')[0]!.trim();
+    expect(firstStatement).toBe('let surf = surfaceDerivatives(vWorldPos.xyz, vUV);');
+  });
+
+  it('the implicit-LOD textureSample is not used in the binding-dependent helpers (they run in per-pixel branches)', () => {
+    const text = strip(readFileSync(join(dir, 'pbrFunctions.wgsl'), 'utf8'));
+    expect(text).not.toMatch(/\btextureSample\(/);
   });
 });

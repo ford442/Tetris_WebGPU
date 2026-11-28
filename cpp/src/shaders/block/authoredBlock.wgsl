@@ -63,6 +63,10 @@ fn fs_main(
   @location(2) color : vec4f,
   @location(3) uv : vec2f,
 ) -> @location(0) vec4f {
+  // Derivatives first, before any branch (dpdx/dpdy need uniform control flow); the shared
+  // helpers take them instead of calling the builtins. See SurfaceDerivatives in pbrCore.wgsl.
+  let surf = surfaceDerivatives(worldPos, uv);
+
   let faceN = normalize(normal);
   let V = normalize(u.eyePosition.xyz - worldPos);
   let L = normalize(u.lightPosition.xyz - worldPos);
@@ -84,7 +88,7 @@ fn fs_main(
 
   // Tangent-space normal mapping, same shared TBN the TS path uses.
   let N = applyAuthoredNormal(
-    faceN, worldPos, uv, materialSample.normalXY, u.mapParams.x * mapEnabled
+    faceN, surf, materialSample.normalXY, u.mapParams.x * mapEnabled
   );
 
   let H = normalize(L + V);
@@ -137,7 +141,7 @@ fn fs_main(
 
     var specDirect = 0.0;
     if (anisoAmt > 0.05) {
-      specDirect = anisotropicSpecular(V, L, N, pixelRough, anisoAmt, worldPos, uv);
+      specDirect = anisotropicSpecular(V, L, N, pixelRough, anisoAmt, surf);
     } else {
       let D = distributionGGX(NdotH, pixelRough);
       let G = geometrySmith(NdotV, NdotL, pixelRough);

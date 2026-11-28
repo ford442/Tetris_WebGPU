@@ -4,19 +4,28 @@
  * and lock-tension warning effects.
  */
 
-export const GridShader = () => {
-    const vertex = `
+/**
+ * The per-frame scene uniforms shared by the grid (this file) and the particle shaders, which read a
+ * prefix of it (`viewProjectionMatrix`, `time`). One struct, one source: the CPU layout is derived
+ * from this text (src/webgpu/sceneUniforms.ts), so it carries no byte offsets to go stale — the old
+ * ones claimed `rippleCenter` sat at 84, but a vec2<f32> aligns to 8, so it is at 88.
+ */
+export const GRID_UNIFORMS_WGSL = `
         struct Uniforms {
             viewProjectionMatrix : mat4x4<f32>,
-            time : f32, // Offset 64
-            ghostX : f32, // Offset 68
-            ghostWidth : f32, // Offset 72
-            warpSurge : f32, // Offset 76
-            lockPercent: f32, // Offset 80
-            rippleCenter: vec2<f32>, // Offset 84 - last lock epicenter for radial ripple
-            rippleTime: f32, // Offset 92 - wave age 0..0.5s for 500ms fade
-            _padRipple: f32, // Offset 96
-        };
+            time : f32,
+            ghostX : f32,
+            ghostWidth : f32,
+            warpSurge : f32,
+            lockPercent: f32,
+            rippleCenter: vec2<f32>, // last lock epicenter for radial ripple
+            rippleTime: f32, // wave age 0..0.5s for the 500 ms fade
+            _padRipple: f32,
+        };`;
+
+export const GridShader = () => {
+    const vertex = `
+        ${GRID_UNIFORMS_WGSL}
         @binding(0) @group(0) var<uniform> uniforms : Uniforms;
 
         struct VertexOutput {
@@ -56,17 +65,7 @@ export const GridShader = () => {
         }
     `;
     const fragment = `
-        struct Uniforms {
-            viewProjectionMatrix : mat4x4<f32>,
-            time : f32,
-            ghostX : f32,
-            ghostWidth : f32,
-            warpSurge : f32,
-            lockPercent: f32,
-            rippleCenter: vec2<f32>, // last lock epicenter for radial ripple
-            rippleTime: f32, // wave age 0..0.5 for 500ms outward fade
-            _padRipple: f32,
-        };
+        ${GRID_UNIFORMS_WGSL}
         @binding(0) @group(0) var<uniform> uniforms : Uniforms;
 
         @fragment

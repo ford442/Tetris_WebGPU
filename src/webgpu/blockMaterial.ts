@@ -346,15 +346,18 @@ export interface MaterialParamsOptions {
 export function materialParamsToFloat32Array(
   material: AuthoredBlockMaterial = getAuthoredBlockMaterial(),
   options: MaterialParamsOptions = {},
+  /** Reuse this array (length >= 12) instead of allocating — for the per-frame path. */
+  out: Float32Array = new Float32Array(12),
 ): Float32Array {
-  return new Float32Array([
-    material.gold.tint[0], material.gold.tint[1], material.gold.tint[2], material.gold.mix,
-    material.gold.shadeMin, material.gold.shadeMax, material.roughness.metal, material.roughness.glass,
-    material.normal.strength,
-    options.materialMapEnabled ? 1 : 0,
-    material.roughness.detail,
-    options.debugView ?? 0,
-  ]);
+  out[0] = material.gold.tint[0]; out[1] = material.gold.tint[1]; out[2] = material.gold.tint[2];
+  out[3] = material.gold.mix;
+  out[4] = material.gold.shadeMin; out[5] = material.gold.shadeMax;
+  out[6] = material.roughness.metal; out[7] = material.roughness.glass;
+  out[8] = material.normal.strength;
+  out[9] = options.materialMapEnabled ? 1 : 0;
+  out[10] = material.roughness.detail;
+  out[11] = options.debugView ?? 0;
+  return out;
 }
 
 /** Glass curve in the shape `blockTexture.ts` already writes to the GPU. */

@@ -2,15 +2,24 @@
  * Per-frame GPU uniform update logic.
  * Extracted from viewWebGPU.ts to keep file sizes manageable.
  *
- * Writes all GPU buffer uniforms for one render frame and returns the
- * computed per-frame values needed by the render pass section.
+ * One frame = CPU writes by NAME into typed-array views of each uniform block
+ * (`UniformBlock`, layout derived from the block's WGSL), then ONE `queue.writeBuffer` per block
+ * ({@link uploadFrameUniforms}). There are no byte offsets in this file, no per-field uploads, and
+ * nothing is allocated per frame. A member has one writer; where a value used to be written in two
+ * places (here and in viewRenderLoop.ts, last-write-wins) it now has exactly one.
+ *
+ * Who writes what:
+ *   this file           compute, scene (grid + particle), background, and the per-frame members of
+ *                       the block fragment uniforms
+ *   viewRenderLoop.ts   eyePosition (camera), columnHeights and audio bands (from game state),
+ *                       and the post-process block
+ *   viewMaterials.ts    the material members (metallic .. dispersion, glassParams, textureMix, ...)
  */
 
 import {
   BLOCK_WORLD_SIZE,
   BOARD_WORLD_CENTER_X,
 } from './renderMetrics.js';
-import { postProcessUniforms } from './postProcessUniforms.js';
 import type { WebGPUViewHost } from '../view/viewTypes.js';
 
 export interface FrameUniforms {
@@ -23,25 +32,37 @@ export interface FrameUniforms {
   time: number;
 }
 
+/** Shared "no shockwave" parameters (never mutated): keeps the disabled path allocation-free. */
+const NO_SHOCKWAVE: readonly number[] = [0, 0, 0, 0];
+
+/** Camera constants the ghost-column UVs are derived from (the background shader works in UV space). */
+const GHOST_CAMERA_Z = 75.0;
+const GHOST_CAMERA_FOV = (35 * Math.PI) / 180;
+
 /**
- * Write all per-frame uniform buffers and return derived frame values.
+ * Write every per-frame uniform value into the CPU blocks and open the frame's command encoder.
+ * Nothing reaches the GPU until {@link uploadFrameUniforms}.
  * `view` uses WebGPUViewHost to type shared GPU scratch buffers without a circular import.
  */
 export function updateFrameUniforms(view: WebGPUViewHost, dt: number, time: number): FrameUniforms {
   const device: GPUDevice = view.device;
+  const fx = view.visualEffects;
 
-  // Compute uniforms
+  // ---- Particle compute ---------------------------------------------------------------------
   const shockwaveActive = view.useShockwave !== false;
-  const swParams = shockwaveActive ? view.visualEffects.getShockwaveParams() : [0, 0, 0, 0];
-  const swCenter = view.visualEffects.shockwaveCenter;
-  const swTimer  = shockwaveActive ? view.visualEffects.shockwaveTimer : 0;
-  view._f32_12[0] = dt;           view._f32_12[1] = time;
-  view._f32_12[2] = swTimer;      view._f32_12[3] = 0.0;
-  view._f32_12[4] = swCenter[0];  view._f32_12[5] = swCenter[1];
-  view._f32_12[6] = 0.0;          view._f32_12[7] = 0.0;
-  view._f32_12[8]  = swParams[0]; view._f32_12[9]  = swParams[1];
-  view._f32_12[10] = swParams[2]; view._f32_12[11] = swParams[3];
-  device.queue.writeBuffer(view.particleComputeUniformBuffer, 0, view._f32_12);
+  const swParams = shockwaveActive ? fx.getShockwaveParams() : NO_SHOCKWAVE;
+  const swCenter = fx.shockwaveCenter;
+  const swTimer = shockwaveActive ? fx.shockwaveTimer : 0;
+  const compute = view.computeUniforms.views;
+  compute.deltaTime[0] = dt;
+  compute.time[0] = time;
+  compute.shockwaveTimer[0] = swTimer;
+  compute.shockwaveCenter[0] = swCenter[0];
+  compute.shockwaveCenter[1] = swCenter[1];
+  compute.shockwaveParams[0] = swParams[0];
+  compute.shockwaveParams[1] = swParams[1];
+  compute.shockwaveParams[2] = swParams[2];
+  compute.shockwaveParams[3] = swParams[3];
 
   const commandEncoder = device.createCommandEncoder();
 
@@ -52,21 +73,14 @@ export function updateFrameUniforms(view: WebGPUViewHost, dt: number, time: numb
     view.particleSystem.pendingUploadCount > 0 || swTimer > 0.0 || timeSinceLastEmit < 3.0
   );
 
-  // Particle render uniforms
-  device.queue.writeBuffer(view.particleUniformBuffer, 0, view.vpMatrix as Float32Array);
-  view._f32_1[0] = time;
-  device.queue.writeBuffer(view.particleUniformBuffer, 64, view._f32_1);
-
-  // Ghost piece UV values
+  // ---- Ghost piece column, in world space and in background UV space ---------------------------
   let ghostX = -100.0, ghostWidth = 0.0, ghostUVX = -1.0, ghostUVW = 0.0;
   if (view.state?.activePiece) {
     const widthInBlocks = view.state.activePiece.blocks[0].length;
     const gridCenterX   = view.state.activePiece.x + widthInBlocks / 2.0;
     ghostX     = gridCenterX * BLOCK_WORLD_SIZE;
     ghostWidth = widthInBlocks * BLOCK_WORLD_SIZE;
-    const camZ         = 75.0;
-    const fov          = (35 * Math.PI) / 180;
-    const visibleHeight = 2.0 * Math.tan(fov / 2.0) * camZ;
+    const visibleHeight = 2.0 * Math.tan(GHOST_CAMERA_FOV / 2.0) * GHOST_CAMERA_Z;
     const visibleWidth  = visibleHeight * (view.canvasWebGPU.width / view.canvasWebGPU.height);
     ghostUVX = 0.5 + (ghostX - BOARD_WORLD_CENTER_X) / visibleWidth;
     ghostUVW = ghostWidth / visibleWidth;
@@ -78,152 +92,74 @@ export function updateFrameUniforms(view: WebGPUViewHost, dt: number, time: numb
     lockPercent = Math.min(view.state.lockTimer / view.state.lockDelayTime, 1.0);
   }
 
-  // Particle uniform tail
-  view._f32_1[0] = ghostX;     device.queue.writeBuffer(view.particleUniformBuffer, 68, view._f32_1);
-  view._f32_1[0] = ghostWidth; device.queue.writeBuffer(view.particleUniformBuffer, 72, view._f32_1);
-  view._f32_1[0] = view.visualEffects.warpSurge;
-  device.queue.writeBuffer(view.particleUniformBuffer, 76, view._f32_1);
-  view._f32_1[0] = lockPercent;
-  device.queue.writeBuffer(view.particleUniformBuffer, 80, view._f32_1);
+  // ---- Scene: grid + particle render ---------------------------------------------------------------
+  const scene = view.sceneUniforms.views;
+  scene.viewProjectionMatrix.set(view.vpMatrix as Float32Array);
+  scene.time[0] = time;
+  scene.ghostX[0] = ghostX;
+  scene.ghostWidth[0] = ghostWidth;
+  scene.warpSurge[0] = fx.warpSurge;
+  scene.lockPercent[0] = lockPercent;
+  // Grid radial ripple (epicenter + wave age for the 500 ms lock ripple)
+  scene.rippleCenter[0] = fx.gridRippleCenter[0] || 0.0;
+  scene.rippleCenter[1] = fx.gridRippleCenter[1] || 0.0;
+  scene.rippleTime[0] = fx.gridRippleTime || 0.0;
 
-  // Grid radial ripple uniforms (epicenter + wave time for 500ms lock ripple)
-  view._f32_2[0] = view.visualEffects.gridRippleCenter[0] || 0.0;
-  view._f32_2[1] = view.visualEffects.gridRippleCenter[1] || 0.0;
-  device.queue.writeBuffer(view.particleUniformBuffer, 84, view._f32_2);
-  view._f32_1[0] = view.visualEffects.gridRippleTime || 0.0;
-  device.queue.writeBuffer(view.particleUniformBuffer, 92, view._f32_1);
+  // ---- Procedural background -----------------------------------------------------------------------
+  // (The three gradient stops are theme state, set by setThemeColors; they persist in the block.)
+  const bg = view.backgroundUniforms.views;
+  bg.time[0] = time;
+  bg.level[0] = fx.currentLevel;
+  bg.resolution[0] = view.canvasWebGPU.width;
+  bg.resolution[1] = view.canvasWebGPU.height;
+  bg.lockPercent[0] = lockPercent;
+  bg.warpSurge[0] = fx.warpSurge;
+  bg.ghostX[0] = ghostUVX;
+  bg.ghostWidth[0] = ghostUVW;
+  bg.resonance[0] = fx.backgroundResonance || 0.0;
+  bg.comboEnergy[0] = fx.comboEnergy || 0.0;
 
-  // Background uniforms
-  view._f32_1[0] = time;
-  device.queue.writeBuffer(view.backgroundUniformBuffer, 0, view._f32_1);
-  view._f32_1[0] = view.visualEffects.currentLevel;
-  device.queue.writeBuffer(view.backgroundUniformBuffer, 4, view._f32_1);
-  view._f32_2[0] = view.canvasWebGPU.width;
-  view._f32_2[1] = view.canvasWebGPU.height;
-  device.queue.writeBuffer(view.backgroundUniformBuffer, 8, view._f32_2);
-  view._f32_1[0] = lockPercent;
-  device.queue.writeBuffer(view.backgroundUniformBuffer, 64, view._f32_1);
-  view._f32_1[0] = view.visualEffects.warpSurge;
-  device.queue.writeBuffer(view.backgroundUniformBuffer, 68, view._f32_1);
-  view._f32_1[0] = ghostUVX;
-  device.queue.writeBuffer(view.backgroundUniformBuffer, 72, view._f32_1);
-  view._f32_1[0] = ghostUVW;
-  device.queue.writeBuffer(view.backgroundUniformBuffer, 76, view._f32_1);
-  view._f32_1[0] = view.visualEffects.backgroundResonance || 0.0;
-  device.queue.writeBuffer(view.backgroundUniformBuffer, 80, view._f32_1);
-  view._f32_1[0] = view.visualEffects.comboEnergy || 0.0;
-  device.queue.writeBuffer(view.backgroundUniformBuffer, 84, view._f32_1);
+  // ---- Block fragment uniforms (per-frame members) ---------------------------------------------------
+  const frag = view.fragmentUniforms.views;
+  frag.time[0] = time;
+  frag.useGlitch[0] = view.useGlitch ? 1.0 : 0.0;
+  frag.lockPercent[0] = lockPercent;
+  frag.level[0] = fx.currentLevel;
+  frag.particleIntensity[0] = fx.particleHitTimer || 0.0;
+  frag.movementFlash[0] = fx.movementFlashTimer;
+  frag.lineClearFlash[0] = fx.lineClearFlashTimer;
+  // Magnetic UV wobble near the active piece (viewPlayfield stashes the centre + strength)
+  frag.magnetWorldX[0] = fx.magnetWorldX || 0;
+  frag.magnetWorldY[0] = fx.magnetWorldY || 0;
+  frag.magnetStrength[0] = fx.magnetStrength || 0;
+  frag.comboEnergy[0] = fx.comboEnergy;
+  frag.iblEnable[0] = view.iblEnabled === false ? 0.0 : 1.0;
+  // Re-sent every frame so adaptive quality steps take effect without a material/theme reset.
+  frag.refractEnable[0] = view.backdropRefractionEnabled === false ? 0.0 : 1.0;
 
-  // Block (fragment) uniforms — offsets match pbrBlocks.ts FragmentUniforms:
-  // lightPosition(0), eyePosition(16), time(32), useGlitch(36), lockPercent(40), level(44)
-  // 96/100: movement/lineClearFlash; 104-112: magnetWorldX/Y/Strength (placed block UV wobble near active)
-  // 144: columnHeights[10] (depth soft shadows); 184-192: bass/mid/treble audio bands (for border glow per side)
-  view._f32_1[0] = time;
-  device.queue.writeBuffer(view.fragmentUniformBuffer, 32, view._f32_1);
-  view._f32_1[0] = view.visualEffects.particleHitTimer || 0.0;
-  device.queue.writeBuffer(view.fragmentUniformBuffer, 84, view._f32_1);
-
-  view._f32_1[0] = view.useGlitch ? 1.0 : 0.0;
-  device.queue.writeBuffer(view.fragmentUniformBuffer, 36, view._f32_1);
-  view._f32_1[0] = lockPercent;
-  device.queue.writeBuffer(view.fragmentUniformBuffer, 40, view._f32_1);
-  view._f32_1[0] = view.visualEffects.currentLevel;
-  device.queue.writeBuffer(view.fragmentUniformBuffer, 44, view._f32_1);
-
-  // Underwater / bioluminescent uniforms
+  // Underwater / bioluminescent levels. These used to ALSO write seven values over the flash and
+  // magnet members (and, by running past them, the glass opacity curve) in a layout the shader no
+  // longer has; the shader reads none of them, so only the side effects remain.
   const isUnderwaterLevel = view.reactiveVideoBackground?.isSeaCreatureLevel ?? false;
   if (isUnderwaterLevel && view.reactiveVideoBackground) {
-    const underwaterValues = [1.0, 0.6, 0.8, 0.5,
-      view.reactiveVideoBackground.seaCreatureIntensity,
-      view.reactiveVideoBackground.creatureSwimOffset,
-      5.0];
-    for (let i = 0; i < underwaterValues.length; i++) {
-      view._f32_1[0] = underwaterValues[i];
-      device.queue.writeBuffer(view.fragmentUniformBuffer, 96 + i * 4, view._f32_1);
-    }
     view.chaosMode.setUnderwaterMode(true);
     view.jellyfishSystem.update(dt, time);
-
-    // Write specifically for underwater layout offsets
-    view._f32_1[0] = view.visualEffects.movementFlashTimer;
-    device.queue.writeBuffer(view.fragmentUniformBuffer, 128, view._f32_1);
-    view._f32_1[0] = view.visualEffects.lineClearFlashTimer;
-    device.queue.writeBuffer(view.fragmentUniformBuffer, 132, view._f32_1);
   } else {
-    view._f32_1[0] = 0.0;
-    for (let offset = 96; offset <= 120; offset += 4) {
-      // Skip 96 and 100 which are now used for movement/lineClear flash on non-underwater
-      if (offset !== 96 && offset !== 100) {
-        device.queue.writeBuffer(view.fragmentUniformBuffer, offset, view._f32_1);
-      }
-    }
     view.chaosMode.setUnderwaterMode(false);
-
-    // Emissive flashes for standard/premium layouts
-    view._f32_1[0] = view.visualEffects.movementFlashTimer;
-    device.queue.writeBuffer(view.fragmentUniformBuffer, 96, view._f32_1);
-    view._f32_1[0] = view.visualEffects.lineClearFlashTimer;
-    device.queue.writeBuffer(view.fragmentUniformBuffer, 100, view._f32_1);
-
-    // Magnetic UV wobble influence (from viewPlayfield active-piece center; subtle lean on nearby placed blocks)
-    view._f32_1[0] = view.visualEffects.magnetWorldX || 0;
-    device.queue.writeBuffer(view.fragmentUniformBuffer, 104, view._f32_1);
-    view._f32_1[0] = view.visualEffects.magnetWorldY || 0;
-    device.queue.writeBuffer(view.fragmentUniformBuffer, 108, view._f32_1);
-    view._f32_1[0] = view.visualEffects.magnetStrength || 0;
-    device.queue.writeBuffer(view.fragmentUniformBuffer, 112, view._f32_1);
   }
 
-  // Combo Energy for Fragment shaders (offset 196)
-  view._f32_1[0] = view.visualEffects.comboEnergy;
-  device.queue.writeBuffer(view.fragmentUniformBuffer, 196, view._f32_1);
-  view._f32_1[0] = view.iblEnabled === false ? 0.0 : 1.0;
-  device.queue.writeBuffer(view.fragmentUniformBuffer, 200, view._f32_1);
-  // refractEnable (212) — re-sent every frame so adaptive quality steps take effect
-  // without a material/theme reset. glassIor/glassThickness (204/208) are static
-  // per config and written by updateMaterialUniforms.
-  view._f32_1[0] = view.backdropRefractionEnabled === false ? 0.0 : 1.0;
-  device.queue.writeBuffer(view.fragmentUniformBuffer, 212, view._f32_1);
-
-  // Post-process uniforms
-  const ppUniforms = postProcessUniforms.pack({
-    time,
-    useGlitch: Math.max(view.useGlitch ? 1.0 : 0.0, view.visualEffects.glitchIntensity),
-    shockwaveCenter: view.visualEffects.shockwaveCenter as [number, number],
-    shockwaveTime: shockwaveActive ? view.visualEffects.shockwaveTimer : 0,
-    shockwaveParams: swParams as [number, number, number, number],
-    level: view.visualEffects.currentLevel,
-    warpSurge: view.visualEffects.warpSurge,
-    enableFXAA: view.useFXAA !== false ? 1.0 : 0.0,
-    // Disable in-shader bloom when multi-pass bloom handles it (avoids double-bloom washout)
-    enableBloom: (view.bloomEnabled && !view.useMultiPassBloom) ? 1.0 : 0.0,
-    enableFilmGrain: view.useFilmGrain !== false ? 1.0 : 0.0,
-    enableCRT: view.useCRT ? 1.0 : 0.0,
-    bloomIntensity: view.bloomIntensity,
-    bloomThreshold: 0.35,
-    materialAwareBloom: 1.0,
-    screenResolution: [view.canvasWebGPU.width, view.canvasWebGPU.height],
-    aberrationPulse: view.visualEffects.hardDropAberrationPulse || 0,
-    hardDropBoost: view._postProcessParams.hardDropBoost,
-    // dangerLevel computed identically to the renderloop path for both uniform update sites
-    dangerLevel: (() => {
-      let d = 0.0;
-      const pf = view.state && view.state.playfield;
-      if (pf && pf.length === 20) {
-        let minRow = 20;
-        for (let r = 0; r < 20; r++) {
-          const row = pf[r];
-          for (let c = 0; c < 10; c++) if (row[c] !== 0) { if (r < minRow) minRow = r; break; }
-        }
-        d = (minRow < 20) ? (20 - minRow) / 20.0 : 0.0;
-      }
-      return d;
-    })(),
-    // Level-up 400ms additive color burn flash (color from theme.backgroundColors[0])
-    levelUpFlashColor: view.visualEffects.levelUpFlashColor as [number, number, number],
-    levelUpFlashIntensity: view.visualEffects.levelUpFlashIntensity || 0,
-  });
-  device.queue.writeBuffer(view.postProcessUniformBuffer, 0, ppUniforms);
-
   return { lockPercent, ghostUVX, ghostUVW, hasActiveParticles, commandEncoder, dt, time };
+}
+
+/**
+ * The frame's uniform uploads: ONE `writeBuffer` per block, after every CPU writer has run (the
+ * materials, the camera and the game-state members are written outside updateFrameUniforms).
+ * The post-process block is packed and uploaded by viewRenderLoop.ts.
+ */
+export function uploadFrameUniforms(view: WebGPUViewHost): void {
+  const queue = view.device.queue;
+  view.computeUniforms.upload(queue, view.particleComputeUniformBuffer);
+  view.sceneUniforms.upload(queue, view.particleUniformBuffer);
+  view.backgroundUniforms.upload(queue, view.backgroundUniformBuffer);
+  view.fragmentUniforms.upload(queue, view.fragmentUniformBuffer);
 }

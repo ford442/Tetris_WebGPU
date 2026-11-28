@@ -15,6 +15,8 @@
  * that reads as glass thickness.
  */
 
+import { createRenderPipelineChecked } from './pipelineChecked.js';
+
 /** Capture resolution — ~1/9 of 1080p, enough detail once refracted and blurred. */
 export const BACKDROP_CAPTURE_WIDTH = 640;
 export const BACKDROP_CAPTURE_HEIGHT = 360;
@@ -70,7 +72,7 @@ export class BackdropCapture {
   readonly sampler: GPUSampler;
 
   private readonly device: GPUDevice;
-  private readonly pipeline: GPURenderPipeline;
+  private pipeline!: GPURenderPipeline;
   private readonly blitSampler: GPUSampler;
   private readonly texelStepBuffer: GPUBuffer;
   private readonly passDescriptor: GPURenderPassDescriptor;
@@ -80,7 +82,14 @@ export class BackdropCapture {
   private lastSourceWidth = -1;
   private lastSourceHeight = -1;
 
-  constructor(device: GPUDevice) {
+  /** The blit pipeline is built asynchronously so an invalid one rejects (GpuPipelineError). */
+  static async create(device: GPUDevice): Promise<BackdropCapture> {
+    const capture = new BackdropCapture(device);
+    await capture.createPipeline();
+    return capture;
+  }
+
+  private constructor(device: GPUDevice) {
     this.device = device;
 
     this.texture = device.createTexture({
@@ -112,8 +121,20 @@ export class BackdropCapture {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
-    const module = device.createShaderModule({ label: 'backdrop-capture-blit', code: BLIT_WGSL });
-    this.pipeline = device.createRenderPipeline({
+    this.passDescriptor = {
+      label: 'backdrop-capture-pass',
+      colorAttachments: [{
+        view: this.textureView,
+        clearValue: { r: 0, g: 0, b: 0, a: 1 },
+        loadOp: 'clear',
+        storeOp: 'store',
+      }],
+    };
+  }
+
+  private async createPipeline(): Promise<void> {
+    const module = this.device.createShaderModule({ label: 'backdrop-capture-blit', code: BLIT_WGSL });
+    this.pipeline = await createRenderPipelineChecked(this.device, {
       label: 'backdrop-capture-blit',
       layout: 'auto',
       vertex: { module, entryPoint: 'vertexMain' },
@@ -124,16 +145,6 @@ export class BackdropCapture {
       },
       primitive: { topology: 'triangle-list' },
     });
-
-    this.passDescriptor = {
-      label: 'backdrop-capture-pass',
-      colorAttachments: [{
-        view: this.textureView,
-        clearValue: { r: 0, g: 0, b: 0, a: 1 },
-        loadOp: 'clear',
-        storeOp: 'store',
-      }],
-    };
   }
 
   /**

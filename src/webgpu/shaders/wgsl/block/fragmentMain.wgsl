@@ -44,6 +44,11 @@
                 @location(3) vUV : vec2f,
                 @location(4) vClipPos : vec4f) -> @location(0) vec4f {
 
+            // Screen-space derivatives: FIRST, before any branch. dpdx/dpdy are only legal in
+            // uniform control flow, and everything below that needs a tangent frame (normal
+            // mapping, anisotropic specular) is reached through branches on per-pixel values.
+            let surf = surfaceDerivatives(vWorldPos.xyz, vUV);
+
             let time = fUniforms.time;
             let faceN = normalize(vNormal);
             let V = normalize(fUniforms.eyePosition.xyz - vWorldPos.xyz);
@@ -118,7 +123,7 @@
             // Tangent-space normal mapping. Strength is authored (block-material.json)
             // and kept low so hinges read as jewelry, not as noise, at playfield size.
             let N = applyAuthoredNormal(
-                faceN, vWorldPos.xyz, vUV,
+                faceN, surf,
                 materialSample.normalXY,
                 materialParams.mapParams.x * mapEnabled,
             );
@@ -193,7 +198,7 @@
                 let shaded = shadeAuthoredBlock(
                     baseColor, metalColor, metalMask, glassMask, glassMaskAlpha, pixelRough,
                     N, V, L, NdotL, NdotV, NdotH, tightSpec,
-                    vWorldPos, vUV, vClipPos, vColor, time,
+                    vWorldPos, vUV, vClipPos, vColor, surf, time,
                 );
                 finalColor = shaded.color;
                 finalAlpha = shaded.alpha;
@@ -201,7 +206,7 @@
                 let shaded = shadeFallbackBlock(
                     baseColor, metalMask, glassMask,
                     N, V, L, NdotL, NdotV, NdotH, tightSpec,
-                    vWorldPos, vUV, vClipPos, vColor, materialType, time,
+                    vWorldPos, vUV, vClipPos, vColor, surf, materialType, time,
                 );
                 finalColor = shaded.color;
                 finalAlpha = shaded.alpha;

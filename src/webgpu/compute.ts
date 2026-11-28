@@ -70,6 +70,17 @@ fn detect_lines(@builtin(global_invocation_id) gid : vec3<u32>) {
 /** @deprecated Use LineClearComputeShader — kept for import compatibility */
 export const DissolveComputeShader = LineClearComputeShader;
 
+/** Particle-physics uniforms; the CPU layout is derived from this text (src/webgpu/sceneUniforms.ts). */
+export const PARTICLE_COMPUTE_UNIFORMS_WGSL = `struct Uniforms {
+  deltaTime : f32,
+  time : f32,
+  shockwaveTimer : f32,
+  _pad1 : f32,
+  shockwaveCenter : vec2<f32>,
+  _pad2 : vec2<f32>,
+  shockwaveParams : vec4<f32>, // x:width, y:strength, z:aberration, w:speed
+};`;
+
 export const ParticleComputeShader = `
 struct Particle {
   pos : vec3<f32>,       // offset 0
@@ -81,15 +92,7 @@ struct Particle {
   // total size 64 bytes
 };
 
-struct Uniforms {
-  deltaTime : f32,
-  time : f32,
-  shockwaveTimer : f32,
-  pad1 : f32,
-  shockwaveCenter : vec2<f32>,
-  pad2 : vec2<f32>,
-  shockwaveParams : vec4<f32>, // x:width, y:strength, z:aberration, w:speed
-};
+${PARTICLE_COMPUTE_UNIFORMS_WGSL}
 
 @group(0) @binding(0) var<storage, read_write> particles : array<Particle>;
 @group(0) @binding(1) var<uniform> uniforms : Uniforms;

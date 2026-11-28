@@ -77,8 +77,12 @@ it('composes gold frame and tinted glass using authored baked alpha', () => {
   expect(fragment).toContain('let metalOpaque = step(0.5, metalMask)');
   expect(fragment).toContain('let glassMaskAlpha = 1.0 - metalOpaque');
   expect(fragment).toContain('finalAlpha = mix(1.0, glassOpacity, glassMaskAlpha);');
-  expect(fragment).toContain('fUniforms.glassParams.min');
-  expect(fragment).toContain('fUniforms.glassParams.fresnelPower');
+  // glassParams is a vec4f (x = min, y = max, z = fresnel power): a nested struct of four f32 sized
+  // 16 bytes at 4-byte alignment and shifted every member after it (see uniforms.wgsl).
+  expect(fragment).toContain('fUniforms.glassParams.x');
+  expect(fragment).toContain('fUniforms.glassParams.y');
+  expect(fragment).toContain('fUniforms.glassParams.z');
+  expect(fragment).not.toContain('struct GlassParams');
   expect(fragment).not.toContain('combinedMetalMask');
   expect(fragment).not.toContain('reserved2');
   expect(fragment).toContain('isBorderBlock');

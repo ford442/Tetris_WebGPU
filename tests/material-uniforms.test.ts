@@ -1,97 +1,113 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { BLOCK_FRAGMENT_UNIFORM_OFFSETS } from '../src/webgpu/shaders/block/bindings.js';
-import { updateMaterialUniforms } from '../src/webgpu/viewMaterials.js';
+import { createBlockFragmentUniforms } from '../src/webgpu/shaders/block/uniforms.js';
+import { createBackgroundUniforms } from '../src/webgpu/sceneUniforms.js';
+import { updateMaterialUniforms, writeMaterialParams } from '../src/webgpu/viewMaterials.js';
 import { Materials } from '../src/webgpu/materials.js';
-import { resetBlockTextureConfig } from '../src/webgpu/blockTexture.js';
+import { resetBlockTextureConfig, setBlockTextureConfig } from '../src/webgpu/blockTexture.js';
+
+/**
+ * updateMaterialUniforms writes the material members BY NAME into the CPU copy of FragmentUniforms
+ * (layout derived from the WGSL); the frame's single upload happens elsewhere. So these tests read the
+ * named views — there is no byte offset to get wrong.
+ */
+function makeView(overrides: Record<string, unknown> = {}) {
+  const writes: Array<{ offset: number; data: ArrayBufferView }> = [];
+  const view = {
+    device: {
+      queue: {
+        writeBuffer: (_buf: unknown, offset: number, data: ArrayBufferView) => {
+          writes.push({ offset, data: new Float32Array(data as Float32Array) });
+        },
+      },
+    },
+    currentMaterial: Materials.imageSampled,
+    usePremiumMaterials: true,
+    authoredBlockTextureLoaded: true,
+    fragmentUniforms: createBlockFragmentUniforms(),
+    backgroundUniforms: createBackgroundUniforms(),
+    useWireframe: false,
+    ...overrides,
+  };
+  return { view, writes };
+}
 
 describe('updateMaterialUniforms', () => {
   beforeEach(() => {
     resetBlockTextureConfig();
   });
-  it('writes textureMix and enablePBR at the authoritative fragment uniform offsets', () => {
-    const writes: Array<{ offset: number; data: ArrayBufferView }> = [];
-    const view = {
-      device: {
-        queue: {
-          writeBuffer: (_buf: unknown, offset: number, data: ArrayBufferView) => {
-            const clone =
-              data instanceof Float32Array
-                ? new Float32Array(data)
-                : new Uint32Array(data as Uint32Array);
-            writes.push({ offset, data: clone });
-          },
-        },
-      },
-      currentMaterial: Materials.imageSampled,
-      usePremiumMaterials: true,
-      authoredBlockTextureLoaded: true,
-      fragmentUniformBuffer: {},
-      materialUniformBuffer: {},
-      backgroundUniformBuffer: {},
-      _f32_3: new Float32Array(3),
-      _materialUniforms: new Float32Array(16),
-      particleInteractionUniforms: {
-        particleInfluence: 0,
-        glassDistortion: 0,
-        goldSpecularBoost: 0,
-        cyberEmissivePulse: 0,
-      },
-      useWireframe: false,
-    };
 
-    updateMaterialUniforms(view as any);
+  it('writes textureMix, enablePBR and the authored glass curve into the named members', () => {
+    const { view, writes } = makeView();
+    updateMaterialUniforms(view as never);
 
-    const textureMixWrite = writes.find((w) => w.offset === BLOCK_FRAGMENT_UNIFORM_OFFSETS.textureMix);
-    const enablePbrWrite = writes.find((w) => w.offset === BLOCK_FRAGMENT_UNIFORM_OFFSETS.enablePBR);
+    const f = view.fragmentUniforms.views;
+    expect(f.textureMix[0]).toBeCloseTo(0.94, 5);
+    expect(f.enablePBR[0]).toBeCloseTo(1.0, 5);
+    // glassParams is a vec4f: x = min, y = max, z = fresnel power.
+    expect(f.glassParams[0]).toBeCloseTo(0.8, 5);
+    expect(f.glassParams[1]).toBeCloseTo(0.88, 5);
+    expect(f.glassParams[2]).toBeCloseTo(2.0, 5);
+    // It only touches the CPU copy: no per-field uploads (the frame uploads once).
+    expect(writes).toEqual([]);
+  });
 
-    expect(textureMixWrite).toBeDefined();
-    expect((textureMixWrite!.data as Float32Array)[0]).toBeCloseTo(0.94, 5);
-
-    expect(enablePbrWrite).toBeDefined();
-    expect((enablePbrWrite!.data as Float32Array)[0]).toBeCloseTo(1.0, 5);
-
-    const glassWrite = writes.find((w) => w.offset === BLOCK_FRAGMENT_UNIFORM_OFFSETS.glassParams);
-    expect(glassWrite).toBeDefined();
-    expect((glassWrite!.data as Float32Array)[0]).toBeCloseTo(0.80, 5);
-    expect((glassWrite!.data as Float32Array)[1]).toBeCloseTo(0.88, 5);
-    expect((glassWrite!.data as Float32Array)[2]).toBeCloseTo(2.0, 5);
+  it('writes the PBR scalars and the material type', () => {
+    const { view } = makeView();
+    updateMaterialUniforms(view as never);
+    const f = view.fragmentUniforms.views;
+    const m = Materials.imageSampled;
+    expect(f.metallic[0]).toBeCloseTo(m.metallic, 5);
+    expect(f.roughness[0]).toBeCloseTo(m.roughness, 5);
+    expect(f.transmission[0]).toBeCloseTo(m.transmission, 5);
+    expect(f.ior[0]).toBeCloseTo(m.ior, 5);
+    expect(f.materialType[0]).toBe(0);
   });
 
   it('uses reduced textureMix when authored block texture failed to load', () => {
-    const writes: Array<{ offset: number; data: ArrayBufferView }> = [];
-    const view = {
-      device: {
-        queue: {
-          writeBuffer: (_buf: unknown, offset: number, data: ArrayBufferView) => {
-            const clone =
-              data instanceof Float32Array
-                ? new Float32Array(data)
-                : new Uint32Array(data as Uint32Array);
-            writes.push({ offset, data: clone });
-          },
-        },
-      },
-      currentMaterial: Materials.imageSampled,
-      usePremiumMaterials: true,
-      authoredBlockTextureLoaded: false,
-      fragmentUniformBuffer: {},
-      materialUniformBuffer: {},
-      backgroundUniformBuffer: {},
-      _f32_3: new Float32Array(3),
-      _materialUniforms: new Float32Array(16),
-      particleInteractionUniforms: {
-        particleInfluence: 0,
-        glassDistortion: 0,
-        goldSpecularBoost: 0,
-        cyberEmissivePulse: 0,
-      },
-      useWireframe: false,
-    };
+    const { view } = makeView({ authoredBlockTextureLoaded: false });
+    updateMaterialUniforms(view as never);
+    expect(view.fragmentUniforms.views.textureMix[0]).toBeCloseTo(0.55, 5);
+  });
 
-    updateMaterialUniforms(view as any);
+  it('follows the block texture config for the glass curve and the refraction members', () => {
+    setBlockTextureConfig({
+      authoredGlassMin: 0.3,
+      authoredGlassMax: 0.6,
+      authoredGlassFresnelPower: 3,
+      authoredGlassIor: 1.4,
+      authoredGlassThickness: 0.07,
+    });
+    const { view } = makeView();
+    updateMaterialUniforms(view as never);
+    const f = view.fragmentUniforms.views;
+    expect(Array.from(f.glassParams.subarray(0, 3))).toEqual([
+      Math.fround(0.3), Math.fround(0.6), Math.fround(3),
+    ]);
+    expect(f.glassIor[0]).toBeCloseTo(1.4, 5);
+    expect(f.glassThickness[0]).toBeCloseTo(0.07, 5);
+  });
 
-    const textureMixWrite = writes.find((w) => w.offset === BLOCK_FRAGMENT_UNIFORM_OFFSETS.textureMix);
-    expect(textureMixWrite).toBeDefined();
-    expect((textureMixWrite!.data as Float32Array)[0]).toBeCloseTo(0.55, 5);
+  it('does not own refractEnable: that is per-frame state written by updateFrameUniforms', () => {
+    const { view } = makeView({ backdropRefractionEnabled: false });
+    view.fragmentUniforms.views.refractEnable[0] = 0.5;
+    updateMaterialUniforms(view as never);
+    expect(view.fragmentUniforms.views.refractEnable[0]).toBe(0.5);
+  });
+
+  it('allocates nothing per call: the same views, no uploads, repeatable', () => {
+    const { view, writes } = makeView();
+    for (let i = 0; i < 3; i++) updateMaterialUniforms(view as never);
+    expect(writes).toEqual([]);
+  });
+});
+
+describe('writeMaterialParams', () => {
+  it('uploads the authored contract through a reused scratch array', () => {
+    const { view, writes } = makeView({ materialParamsBuffer: {} });
+    writeMaterialParams(view as never);
+    writeMaterialParams(view as never);
+    expect(writes.length).toBe(2);
+    expect(writes[0]!.data.byteLength).toBe(48);
+    expect(Array.from(writes[0]!.data as Float32Array)).toEqual(Array.from(writes[1]!.data as Float32Array));
   });
 });

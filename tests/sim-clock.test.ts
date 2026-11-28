@@ -120,6 +120,8 @@ function runLive(script: ScriptedPress[], frames: number) {
     playTimeMs: 0,
     simAccumMs: 0,
     hitStopFrames: 0,
+    presentationFailures: 0,
+    onPresentationFatal: vi.fn(),
     processBufferedAction: vi.fn(),
     handleInput: () => pressScripted('tick'),
     playScoringAudio: vi.fn(),
