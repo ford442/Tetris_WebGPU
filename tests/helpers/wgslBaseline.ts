@@ -1,13 +1,10 @@
 /**
- * Known WGSL compile failures on `main`, recorded by the first run of the Layer 1 validator.
+ * Known WGSL compile failures. **Empty on purpose: every shipped module compiles.**
  *
- * Each one was cross-checked against real Chromium (HeadlessChrome 153, SwiftShader), which
- * rejects the same module with the same message — these are not Dawn-vs-Chrome strictness
- * differences, they are shaders a current browser will not compile.
- *
- * The baseline exists so the gate can be switched on without first changing rendering code
- * (a stated non-goal of the test-infrastructure work). It is deliberately strict in both
- * directions:
+ * The mechanism stays so a regression can be parked here deliberately (with a note saying what the
+ * fix is) instead of the gate being switched off. Entries must be cross-checked against real
+ * Chromium, which rejects the same module with the same message — not Dawn-vs-Chrome strictness
+ * differences. It is deliberately strict in both directions:
  *   - an error that is *not* listed here fails the build (a new break);
  *   - a listed error that no longer occurs also fails the build ("fixed — delete the entry"),
  *     so the list can only shrink.
@@ -25,33 +22,7 @@ export interface KnownFailure {
   note: string;
 }
 
-export const KNOWN_WGSL_FAILURES: readonly KnownFailure[] = [
-  {
-    id: 'ts/block.fragment',
-    message: "'dpdx' must only be called from uniform control flow",
-    note: 'authoredMaterial.wgsl blockTangentBasis(): derivatives are reached from non-uniform control flow in fragmentMain.wgsl; hoist the dpdx/dpdy calls above the divergent branch.',
-  },
-  {
-    id: 'ts/postProcess.fragment',
-    message: "cannot assign to 'let dangerOpacity'",
-    note: 'postProcess.ts danger vignette: `let dangerOpacity` is later `*=`-assigned; make it `var`.',
-  },
-  {
-    id: 'ts/materialAwarePostProcess.fragment',
-    message: "cannot assign to 'let dangerOpacity'",
-    note: 'materialAwarePostProcess.ts danger vignette: same `let` -> `var` fix.',
-  },
-  {
-    id: 'ts/enhancedPostProcess.fragment',
-    message: "cannot assign to 'let dangerOpacity'",
-    note: 'enhancedPostProcess.ts danger vignette: same `let` -> `var` fix (module is exported but not wired to a pipeline).',
-  },
-  {
-    id: 'cpp/authoredBlock',
-    message: "'dpdx' must only be called from uniform control flow",
-    note: 'pbrCore.wgsl tangentFromUv(), shared with the TS block shader; same hoisting fix as ts/block.fragment.',
-  },
-];
+export const KNOWN_WGSL_FAILURES: readonly KnownFailure[] = [];
 
 export interface Classified {
   /** Errors not covered by the baseline — these fail the build. */

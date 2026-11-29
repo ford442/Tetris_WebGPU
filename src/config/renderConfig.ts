@@ -140,22 +140,15 @@ export const QUALITY_PRESET_VALUES: Record<QualityPreset, QualityPresetValues> =
   },
 } as const;
 
-import {
-  BLOCK_FRAGMENT_UNIFORM_SIZE,
-  BLOCK_VERTEX_UNIFORM_SIZE,
-} from '../webgpu/shaders/block/uniforms.js';
-
-// WebGPU uniform buffer sizes (must match WGSL struct layout / minBindingSize)
+// WebGPU uniform buffer sizes (must match WGSL struct layout / minBindingSize).
+// Only the post-process block is still a literal (tests/uniform-layout-dawn.test.ts pins it to the
+// struct on a real device). Every block built on `UniformBlock` — the block fragment/vertex
+// uniforms, the scene (grid/particle), background and particle-compute blocks — takes its size
+// from its WGSL struct and has no entry here.
 export const UNIFORM_BUFFER_SIZES = {
   /** PostProcessUniforms — vec3/vec4 alignment pads struct to 192B */
   POST_PROCESS: 192,
-  /** Block FragmentUniforms — see block/uniforms.ts */
-  FRAGMENT: BLOCK_FRAGMENT_UNIFORM_SIZE,
-  /** Block VertexUniforms — 3×mat4 + vec4 */
-  VERTEX_BLOCK: BLOCK_VERTEX_UNIFORM_SIZE,
 } as const;
-
-export { BLOCK_FRAGMENT_UNIFORM_OFFSETS } from '../webgpu/shaders/block/uniforms.js';
 
 // Default exports
 export default {

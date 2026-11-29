@@ -4,6 +4,8 @@
  * Includes ghost/shadow vertical light-trail (fading bright quads after moves).
  */
 
+import { packBlockVertexUniforms, BLOCK_VERTEX_STRIDE_FLOATS } from './blockVertexPack.js';
+import { BLOCK_VERTEX_UNIFORM_STRIDE } from './shaders/block/uniforms.js';
 import * as Matrix from 'gl-matrix';
 import {
   boardWorldX,
@@ -110,21 +112,11 @@ export function renderPlayfieldBlocks(
       }
       Matrix.mat4.translate(MODELMATRIX, MODELMATRIX, _f32_3);
 
-      batchBuffer.set(vpMatrix as Float32Array, batchOffset);
-      batchBuffer.set(MODELMATRIX as Float32Array, batchOffset + 16);
-      batchBuffer.set(NORMALMATRIX as Float32Array, batchOffset + 32);
-      batchBuffer.set(_f32_4, batchOffset + 48);
-      // Clear padding
-      batchBuffer[batchOffset + 52] = 0; batchBuffer[batchOffset + 53] = 0;
-      batchBuffer[batchOffset + 54] = 0; batchBuffer[batchOffset + 55] = 0;
-      batchBuffer[batchOffset + 56] = 0; batchBuffer[batchOffset + 57] = 0;
-      batchBuffer[batchOffset + 58] = 0; batchBuffer[batchOffset + 59] = 0;
-      batchBuffer[batchOffset + 60] = 0; batchBuffer[batchOffset + 61] = 0;
-      batchBuffer[batchOffset + 62] = 0; batchBuffer[batchOffset + 63] = 0;
+      packBlockVertexUniforms(batchBuffer, batchOffset, vpMatrix as Float32Array, MODELMATRIX as Float32Array, NORMALMATRIX as Float32Array, _f32_4);
 
       uniformBindGroup_ARRAY[arrayLength++] = uniformBindGroup_next;
       blockIndex++;
-      batchOffset += 64;
+      batchOffset += BLOCK_VERTEX_STRIDE_FLOATS;
     }
   }
 
@@ -146,17 +138,17 @@ export function renderPlayfieldBlocks(
       _f32_4[0] = dangerColor[0]; _f32_4[1] = dangerColor[1]; _f32_4[2] = dangerColor[2]; _f32_4[3] = dangerColor[3];
 
       Matrix.mat4.identity(MODELMATRIX);
-      Matrix.mat4.translate(MODELMATRIX, MODELMATRIX, [worldX(visualX + colIdx), boardWorldY(visualY + rowIdx), 0]);
-      Matrix.mat4.multiply(MODELMATRIX, vpMatrix as Matrix.mat4, MODELMATRIX);
-
+      _f32_3[0] = worldX(visualX + colIdx); _f32_3[1] = boardWorldY(visualY + rowIdx); _f32_3[2] = 0.0;
+      Matrix.mat4.translate(MODELMATRIX, MODELMATRIX, _f32_3);
       Matrix.mat4.identity(NORMALMATRIX);
 
-      batchBuffer.set(MODELMATRIX, batchOffset);
-      batchBuffer.set(NORMALMATRIX, batchOffset + 16);
-      batchBuffer.set(_f32_4, batchOffset + 32);
+      // Same record shape and slot stride as every other block: the bind group for slot N reads
+      // N * BLOCK_VERTEX_STRIDE_FLOATS (this used to write vp*model into the VP slot, the colour
+      // into the normal-matrix slot, and advance by 36 floats, so only row 0 landed in its slot).
+      packBlockVertexUniforms(batchBuffer, batchOffset, vpMatrix as Float32Array, MODELMATRIX as Float32Array, NORMALMATRIX as Float32Array, _f32_4);
 
       uniformBindGroup_ARRAY[arrayLength++] = uniformBindGroup_CACHE[blockIndex++];
-      batchOffset += 36;
+      batchOffset += BLOCK_VERTEX_STRIDE_FLOATS;
     }
   }
 
@@ -261,21 +253,11 @@ export function renderPlayfieldBlocks(
             Matrix.mat4.translate(MODELMATRIX, MODELMATRIX, _f32_3);
 
             const trailBindGroup = uniformBindGroup_CACHE[blockIndex];
-            batchBuffer.set(vpMatrix as Float32Array, batchOffset);
-            batchBuffer.set(MODELMATRIX as Float32Array, batchOffset + 16);
-            batchBuffer.set(NORMALMATRIX as Float32Array, batchOffset + 32);
-            batchBuffer.set(_f32_4, batchOffset + 48);
-            // padding
-            batchBuffer[batchOffset + 52] = 0; batchBuffer[batchOffset + 53] = 0;
-            batchBuffer[batchOffset + 54] = 0; batchBuffer[batchOffset + 55] = 0;
-            batchBuffer[batchOffset + 56] = 0; batchBuffer[batchOffset + 57] = 0;
-            batchBuffer[batchOffset + 58] = 0; batchBuffer[batchOffset + 59] = 0;
-            batchBuffer[batchOffset + 60] = 0; batchBuffer[batchOffset + 61] = 0;
-            batchBuffer[batchOffset + 62] = 0; batchBuffer[batchOffset + 63] = 0;
+            packBlockVertexUniforms(batchBuffer, batchOffset, vpMatrix as Float32Array, MODELMATRIX as Float32Array, NORMALMATRIX as Float32Array, _f32_4);
 
             uniformBindGroup_ARRAY[arrayLength++] = trailBindGroup;
             blockIndex++;
-            batchOffset += 64;
+            batchOffset += BLOCK_VERTEX_STRIDE_FLOATS;
           }
         }
       }
@@ -315,19 +297,10 @@ export function renderPlayfieldBlocks(
           _f32_3[2] = 0;
           Matrix.mat4.translate(MODELMATRIX, MODELMATRIX, _f32_3);
           const trailBindGroup = uniformBindGroup_CACHE[blockIndex];
-          batchBuffer.set(vpMatrix as Float32Array, batchOffset);
-          batchBuffer.set(MODELMATRIX as Float32Array, batchOffset + 16);
-          batchBuffer.set(NORMALMATRIX as Float32Array, batchOffset + 32);
-          batchBuffer.set(_f32_4, batchOffset + 48);
-          batchBuffer[batchOffset + 52] = 0; batchBuffer[batchOffset + 53] = 0;
-          batchBuffer[batchOffset + 54] = 0; batchBuffer[batchOffset + 55] = 0;
-          batchBuffer[batchOffset + 56] = 0; batchBuffer[batchOffset + 57] = 0;
-          batchBuffer[batchOffset + 58] = 0; batchBuffer[batchOffset + 59] = 0;
-          batchBuffer[batchOffset + 60] = 0; batchBuffer[batchOffset + 61] = 0;
-          batchBuffer[batchOffset + 62] = 0; batchBuffer[batchOffset + 63] = 0;
+          packBlockVertexUniforms(batchBuffer, batchOffset, vpMatrix as Float32Array, MODELMATRIX as Float32Array, NORMALMATRIX as Float32Array, _f32_4);
           uniformBindGroup_ARRAY[arrayLength++] = trailBindGroup;
           blockIndex++;
-          batchOffset += 64;
+          batchOffset += BLOCK_VERTEX_STRIDE_FLOATS;
         }
       }
     }
@@ -377,21 +350,11 @@ export function renderPlayfieldBlocks(
           Matrix.mat4.translate(MODELMATRIX, MODELMATRIX, _f32_3);
 
           const trailBindGroup = uniformBindGroup_CACHE[blockIndex];
-          batchBuffer.set(vpMatrix as Float32Array, batchOffset);
-          batchBuffer.set(MODELMATRIX as Float32Array, batchOffset + 16);
-          batchBuffer.set(NORMALMATRIX as Float32Array, batchOffset + 32);
-          batchBuffer.set(_f32_4, batchOffset + 48);
-          // padding
-          batchBuffer[batchOffset + 52] = 0; batchBuffer[batchOffset + 53] = 0;
-          batchBuffer[batchOffset + 54] = 0; batchBuffer[batchOffset + 55] = 0;
-          batchBuffer[batchOffset + 56] = 0; batchBuffer[batchOffset + 57] = 0;
-          batchBuffer[batchOffset + 58] = 0; batchBuffer[batchOffset + 59] = 0;
-          batchBuffer[batchOffset + 60] = 0; batchBuffer[batchOffset + 61] = 0;
-          batchBuffer[batchOffset + 62] = 0; batchBuffer[batchOffset + 63] = 0;
+          packBlockVertexUniforms(batchBuffer, batchOffset, vpMatrix as Float32Array, MODELMATRIX as Float32Array, NORMALMATRIX as Float32Array, _f32_4);
 
           uniformBindGroup_ARRAY[arrayLength++] = trailBindGroup;
           blockIndex++;
-          batchOffset += 64;
+          batchOffset += BLOCK_VERTEX_STRIDE_FLOATS;
         }
       }
     }
@@ -458,7 +421,7 @@ export function renderPlayfieldBlocks(
 
         uniformBindGroup_ARRAY[arrayLength++] = sqBindGroup;
         blockIndex++;
-        batchOffset += 64;
+        batchOffset += BLOCK_VERTEX_STRIDE_FLOATS;
       }
     }
   }
@@ -504,10 +467,13 @@ export function renderPlayfieldBorder(
     ],
   };
 
-  const vertexUniformSizeBuffer = 200 * 256;
+  const vertexUniformSizeBuffer = 200 * BLOCK_VERTEX_UNIFORM_STRIDE;
   const vertexUniformBuffer = device.createBuffer({ size: vertexUniformSizeBuffer, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const bindGroups: GPUBindGroup[] = [];
   let offset_ARRAY = 0;
+  // Every border cell's vertex uniforms, packed once and uploaded once (init-time, not per frame).
+  const borderBatch = new Float32Array(200 * BLOCK_VERTEX_STRIDE_FLOATS);
+  let borderBatchOffset = 0;
 
   for (let row = 0; row < state_Border.playfield.length; row++) {
     for (let colom = 0; colom < state_Border.playfield[row].length; colom++) {
@@ -539,16 +505,19 @@ export function renderPlayfieldBorder(
       _f32_3[0] = borderWorldX(colom) + worldOffsetX; _f32_3[1] = borderWorldY(row); _f32_3[2] = 0.0;
       Matrix.mat4.translate(MODELMATRIX, MODELMATRIX, _f32_3);
 
-      device.queue.writeBuffer(vertexUniformBuffer, offset_ARRAY + 0, vpMatrix as Float32Array);
-      device.queue.writeBuffer(vertexUniformBuffer, offset_ARRAY + 64, MODELMATRIX as Float32Array);
-      device.queue.writeBuffer(vertexUniformBuffer, offset_ARRAY + 128, NORMALMATRIX as Float32Array);
       _f32_4.set(currentTheme.border);
       _f32_4[3] = 1.0;
-      device.queue.writeBuffer(vertexUniformBuffer, offset_ARRAY + 192, _f32_4);
+      // Pack the whole border into one scratch batch (built once, below) instead of 4 writes per cell.
+      packBlockVertexUniforms(borderBatch, borderBatchOffset, vpMatrix as Float32Array, MODELMATRIX as Float32Array, NORMALMATRIX as Float32Array, _f32_4);
+      borderBatchOffset += BLOCK_VERTEX_STRIDE_FLOATS;
 
       bindGroups.push(uniformBindGroup_next);
-      offset_ARRAY += 256;
+      offset_ARRAY += BLOCK_VERTEX_UNIFORM_STRIDE;
     }
+  }
+
+  if (borderBatchOffset > 0) {
+    device.queue.writeBuffer(vertexUniformBuffer, 0, borderBatch.subarray(0, borderBatchOffset));
   }
 
   return { vertexUniformBuffer, bindGroups };

@@ -48,11 +48,15 @@ fn gradeGoldMetalAlbedoTinted(
 /// Screen-space TBN (Mikkelsen): correct for any geometry, and identical in WGSL and
 /// GLSL, so a cube face gets the same tangent frame in all three renderers without
 /// shipping per-face tangent attributes.
-fn blockTangentBasis(N: vec3f, worldPos: vec3f, uv: vec2f) -> mat3x3<f32> {
-    let dp1 = dpdx(worldPos);
-    let dp2 = dpdy(worldPos);
-    let duv1 = dpdx(uv);
-    let duv2 = dpdy(uv);
+///
+/// `surf` comes from `surfaceDerivatives()` (pbrCore.wgsl), sampled once at the top of the
+/// fragment entry point: this function is reached through non-uniform branches, where the
+/// derivative builtins themselves are not allowed.
+fn blockTangentBasis(N: vec3f, surf: SurfaceDerivatives) -> mat3x3<f32> {
+    let dp1 = surf.dPdx;
+    let dp2 = surf.dPdy;
+    let duv1 = surf.dUVdx;
+    let duv2 = surf.dUVdy;
 
     let dp2perp = cross(dp2, N);
     let dp1perp = cross(N, dp1);
@@ -74,8 +78,7 @@ fn blockTangentBasis(N: vec3f, worldPos: vec3f, uv: vec2f) -> mat3x3<f32> {
 /// shipped default is deliberately low (see AuthoredBlockMaterial.normal.strength).
 fn applyAuthoredNormal(
     N: vec3f,
-    worldPos: vec3f,
-    uv: vec2f,
+    surf: SurfaceDerivatives,
     packedNormalXY: vec2f,
     strength: f32,
 ) -> vec3f {
@@ -84,7 +87,7 @@ fn applyAuthoredNormal(
     }
     let nxy = (packedNormalXY * 2.0 - vec2f(1.0)) * strength;
     let nz = sqrt(max(1.0 - dot(nxy, nxy), 1.0e-4));
-    let tbn = blockTangentBasis(N, worldPos, uv);
+    let tbn = blockTangentBasis(N, surf);
     return normalize(tbn * vec3f(nxy, nz));
 }
 

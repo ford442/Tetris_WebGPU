@@ -96,8 +96,8 @@ export class PerfOverlay {
     if (pt.enabled) {
       lines.push(
         `GPU passes (ms):`,
-        `  main     ${regions.mainBlocks.toFixed(2)}`,
-        `  particle ${regions.particleCompute.toFixed(2)} + draw ${regions.particleDraw.toFixed(2)}`,
+        `  main     ${regions.mainPass.toFixed(2)}  (board + particle draw)`,
+        `  particle ${regions.particleCompute.toFixed(2)}`,
         `  dissolve ${regions.dissolveCompute.toFixed(2)}`,
         `  post     ${regions.postProcess.toFixed(2)}`,
         `  bloom    ${regions.bloom.toFixed(2)}`,

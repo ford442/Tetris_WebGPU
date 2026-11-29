@@ -7,6 +7,7 @@ import * as Matrix from 'gl-matrix';
 import { FrostedGlassShaders } from './shaders.js';
 import { FullScreenQuadData } from './geometry.js';
 import { renderLogger } from '../utils/logger.js';
+import { createRenderPipelineChecked } from './pipelineChecked.js';
 
 export interface FrostedGlassResources {
   frostedGlassPipeline: GPURenderPipeline;
@@ -29,7 +30,7 @@ export async function initFrostedGlassBackboard(
   const presentationFormat = colorFormat ?? navigator.gpu.getPreferredCanvasFormat();
   const frostedShader = FrostedGlassShaders();
 
-  const frostedGlassPipeline = device.createRenderPipeline({
+  const frostedGlassPipeline = await createRenderPipelineChecked(device, {
     label: 'frosted glass pipeline', layout: 'auto',
     vertex: {
       module: device.createShaderModule({ code: frostedShader.vertex }),

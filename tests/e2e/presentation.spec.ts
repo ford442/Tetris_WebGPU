@@ -4,12 +4,12 @@
  *
  * What this suite deliberately does NOT do is present a frame through an HDR or `COPY_SRC` canvas.
  * Playwright's software adapter (SwiftShader) accepts those *configurations* — `getConfiguration()`
- * reads `rgba16float` / `extended` back — but cannot create the swap-chain shared image for them
- * ("Could not find SharedImageBackingFactory … RGBA_F16 / WebgpuRead", then the page crashes). In this
- * environment no frame is presented anyway (stock Chromium rejects gpuPassTimers' `writeTimestamp`,
- * see knownIssues.ts, which ends the render loop first), so these tests assert the configuration
- * and the probe only. HDR highlights and the readback are verified by the Dawn tests
- * (`bloom-composite-hdr`, `cpp-hdr-post`, `frame-capture`) and need a real HDR display to see.
+ * reads `rgba16float` / `extended` back — but cannot create the swap-chain shared image for ANY canvas
+ * ("Could not find SharedImageBackingFactory … WebgpuSwapChainTexture", then the device is lost and the
+ * page can crash). So the suite renders the TS renderer's last pass offscreen (`?present=offscreen`,
+ * added by app.ts), and these tests assert the configuration and the probe only. HDR highlights and the
+ * readback are verified by the Dawn tests (`bloom-composite-hdr`, `cpp-hdr-post`, `frame-capture`) and
+ * need a real HDR display to see.
  *
  * `?hdr=1` ("try it anyway") is asserted as *either* an active HDR surface *or* a documented
  * fallback — what must never happen is a failed boot or a lie in the probe.
@@ -120,7 +120,8 @@ test.describe('?capture', () => {
   });
 
   test('without ?capture there is no readback path and the usage is unchanged', async ({ page }) => {
-    await boot(page, { renderer: 'webgpu' });
+    // The real canvas path: the suite's default `?present=offscreen` (app.ts) creates a readback path on purpose.
+    await boot(page, { renderer: 'webgpu', query: { present: 'canvas' } });
     expect(await presentation(page)).toMatchObject({ capture: false, usage: ['RENDER_ATTACHMENT'] });
     const msg = await page.evaluate(async () => {
       try {

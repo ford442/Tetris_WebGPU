@@ -360,9 +360,20 @@ export function getGlassParams(config: BlockTextureConfig = getBlockTextureConfi
   };
 }
 
-/** Pack GlassParams into the vec4 written at FragmentUniforms.glassParams (offset 120). */
+/** Pack GlassParams into the vec4 stored at FragmentUniforms.glassParams (x = min, y = max, z = fresnel power). */
 export function glassParamsToVec4(params: GlassParams = getGlassParams()): Float32Array {
   return new Float32Array([params.min, params.max, params.fresnelPower, 0.0]);
+}
+
+/**
+ * Same values as {@link glassParamsToVec4}, written into an existing `vec4f` view with no
+ * allocation — for the per-frame uniform path.
+ */
+export function writeGlassParams(out: Float32Array, config: BlockTextureConfig = getBlockTextureConfig()): void {
+  out[0] = config.authoredGlassMin ?? DEFAULT_GLASS_PARAMS.min;
+  out[1] = config.authoredGlassMax ?? DEFAULT_GLASS_PARAMS.max;
+  out[2] = config.authoredGlassFresnelPower ?? DEFAULT_GLASS_PARAMS.fresnelPower;
+  out[3] = 0.0;
 }
 
 /**

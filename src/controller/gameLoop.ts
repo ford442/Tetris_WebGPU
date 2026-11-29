@@ -33,6 +33,13 @@ export interface ControllerLoopHost {
   /** Real time (ms) not yet consumed by SIM_TICK_MS rules ticks. */
   simAccumMs: number;
   hitStopFrames: number;
+  /** Consecutive frames whose `render()` threw; reset by the first frame that draws. */
+  presentationFailures: number;
+  /**
+   * The renderer has thrown {@link MAX_CONSECUTIVE_PRESENTATION_FAILURES} frames in a row: show a
+   * blocking overlay (the board cannot be drawn). The loop stops right after this returns.
+   */
+  onPresentationFatal(err: unknown): void;
   processBufferedAction(currentTime: number): void;
   handleInput(dt: number): void;
   playScoringAudio(
@@ -83,6 +90,44 @@ export function startGameLoop(host: ControllerLoopHost): void {
 
 export function clampDt(dt: number, maxDt = 100): number {
   return Math.min(dt, maxDt);
+}
+
+/**
+ * How many frames in a row the renderer may throw before the match is stopped with a blocking
+ * overlay. 30 frames is half a second at 60 Hz: long enough to ride out a one-frame hiccup
+ * (a swapchain texture that is not ready right after a resize), far too short to keep playing a
+ * board nobody can see.
+ */
+export const MAX_CONSECUTIVE_PRESENTATION_FAILURES = 30;
+
+/**
+ * Draw one frame. The view takes SECONDS (every other caller passes seconds: versus, replay).
+ *
+ * Presentation is isolated from the rules, in both directions:
+ *  - a frame that throws does not stop the loop. The rules for this frame have already run (the
+ *    caller steps the sim before it presents), and the error is reported once per failure streak
+ *    instead of ending the loop silently — which is what froze the match when the first frame threw.
+ *  - but a renderer that keeps throwing is not ignored either: after
+ *    {@link MAX_CONSECUTIVE_PRESENTATION_FAILURES} frames in a row the match stops behind a fatal
+ *    overlay, because a player must not keep playing (and topping out on) a blank board.
+ *
+ * Returns false when the loop must stop.
+ */
+function present(host: ControllerLoopHost, dtMs: number): boolean {
+  try {
+    host.viewWebGPU.render(dtMs / 1000.0);
+    host.presentationFailures = 0;
+    return true;
+  } catch (err) {
+    host.presentationFailures++;
+    if (host.presentationFailures === 1) reportFrameError(err);
+    if (host.presentationFailures < MAX_CONSECUTIVE_PRESENTATION_FAILURES) return true;
+    host.presentationFailures = 0;
+    reportFrameError(err);
+    host.isPlaying = false;
+    host.onPresentationFatal(err);
+    return false;
+  }
 }
 
 /** Game over / victory: stop the recorder, show the end screen, save the leaderboard. */
@@ -183,7 +228,8 @@ function runLiveTick(host: ControllerLoopHost, time: number, reducedMotion: bool
 /**
  * One presentation frame. Rendering (hit-stop, particles, the view) follows the real, clamped `dt`;
  * the rules only move in SIM_TICK_MS ticks. Hit-stop freezes the rules clock (no time accrues), so
- * it pauses the match rather than changing it.
+ * it pauses the match rather than changing it. The frame is drawn exactly ONCE, on every path
+ * (including hit-stop, which still animates), and always after the rules have stepped.
  */
 export function runControllerFrame(
   host: ControllerLoopHost,
@@ -196,17 +242,15 @@ export function runControllerFrame(
   const dt = clampDt(time - host.lastTime);
   host.lastTime = time;
 
-  // Render unconditionally so that hit-stop flashes and particles continue playing
-  host.viewWebGPU.render?.(dt);
-
   // A hard drop pressed between frames can end the run.
   if (host.game.isRunEnded) return endRun(host);
 
-  // If in hit-stop, freeze the simulation but let animations run
+  // If in hit-stop, freeze the simulation but let animations (flashes, particles) keep playing:
+  // skip input and state updates this frame, but still draw it.
   const reducedMotion = host.viewWebGPU.visualEffects?.reducedMotion ?? false;
   if (!reducedMotion && host.hitStopFrames > 0) {
     host.hitStopFrames--;
-    return true; // skip input and state updates this frame
+    return present(host, dt);
   }
 
   // Consume real time in SIM_TICK_MS quanta; a backlog past MAX_CATCHUP_TICKS is dropped.
@@ -225,10 +269,10 @@ export function runControllerFrame(
   updateModeHud(state);
   host.view.renderMainScreen(state);
   host.viewWebGPU.state = state;
-  host.viewWebGPU.render(dt / 1000.0);
+  const keepGoing = present(host, dt);
 
   // Clear transient game events after all views have seen them
-  host.game.clearEffects();
+  if (keepGoing) host.game.clearEffects();
 
-  return true;
+  return keepGoing;
 }

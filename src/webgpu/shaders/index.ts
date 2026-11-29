@@ -10,8 +10,8 @@ export { createBlockShaders, PBRBlockShaders } from './block/blockShader.js';
 export {
   createBlockBindGroupEntries,
   BLOCK_PIPELINE_BINDINGS,
-  BLOCK_FRAGMENT_UNIFORM_OFFSETS,
-  BLOCK_FRAGMENT_UNIFORM_SIZE,
+  BLOCK_FRAGMENT_FIELDS,
+  createBlockFragmentUniforms,
   assertBlockShaderBindings,
 } from './block/bindings.js';
 export { ParticleShaders } from './particle.js';

@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { BLOCK_FRAGMENT_UNIFORM_OFFSETS } from '../src/webgpu/shaders/block/uniforms.js';
+import { BLOCK_FRAGMENT_UNIFORM_WGSL } from '../src/webgpu/shaders/block/uniforms.js';
 import { BLOCK_PIPELINE_BINDING_SPECS } from '../src/webgpu/shaders/block/bindings.wgsl.js';
 
 const ROOT = join(__dirname, '..');
@@ -143,7 +143,8 @@ describe('authored block uniform contract', () => {
   });
 
   it('only borrows TS field names that actually exist in FragmentUniforms', () => {
-    const tsFields = Object.keys(BLOCK_FRAGMENT_UNIFORM_OFFSETS);
+    // Every member of the WGSL struct (not a hand-kept list): the CPU table is derived from it.
+    const tsFields = [...BLOCK_FRAGMENT_UNIFORM_WGSL.matchAll(/^\s{4}(\w+)\s*:/gm)].map((m) => m[1]!);
     for (const field of CONTRACT.fields) {
       if (!field.tsField) continue;
       expect(tsFields, `${field.name} claims TS field ${field.tsField}`).toContain(field.tsField);

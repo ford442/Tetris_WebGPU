@@ -23,6 +23,8 @@ fn shadeFallbackBlock(
     vUV: vec2f,
     vClipPos: vec4f,
     vColor: vec4f,
+    /// Derivatives sampled at the top of the entry point (this runs in non-uniform flow).
+    surf: SurfaceDerivatives,
     materialType: u32,
     time: f32,
 ) -> FallbackShading {
@@ -46,7 +48,7 @@ fn shadeFallbackBlock(
 
                 var specular = 0.0;
                 if (fUniforms.anisotropic > 0.0 && metalMask > 0.5) {
-                    specular = anisotropicSpecular(V, L, N, roughness, fUniforms.anisotropic, vWorldPos.xyz, vUV);
+                    specular = anisotropicSpecular(V, L, N, roughness, fUniforms.anisotropic, surf);
                 } else {
                     let D = distributionGGX(NdotH, roughness);
                     let G = geometrySmith(NdotV, NdotL, roughness);

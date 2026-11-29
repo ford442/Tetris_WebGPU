@@ -237,7 +237,7 @@ export const PostProcessShaders = () => {
                 let dangerOuter = 1.35;
                 let dangerVig = clamp((distFromCenterSq - dangerInner) / (dangerOuter - dangerInner), 0.0, 1.0);
                 let red = vec3<f32>(0.55, 0.04, 0.04); // deep red
-                let dangerOpacity = danger * 0.9;
+                var dangerOpacity = danger * 0.9;
                 if (danger > 0.75) {
                     let pulse = 0.5 + 0.5 * sin(uniforms.time * 12.56637); // exactly 2 Hz
                     dangerOpacity *= (0.55 + 0.45 * pulse);

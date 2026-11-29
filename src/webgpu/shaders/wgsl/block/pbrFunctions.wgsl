@@ -12,7 +12,10 @@ fn splitSumSpecular(N: vec3f, V: vec3f, F0: vec3f, roughness: f32, metalMask: f3
     let NdotV = max(dot(N, V), 0.001);
     let R = reflect(-V, N);
     let prefiltered = sampleIblSpecular(R, roughness);
-    let brdf = textureSample(iblBrdfLut, iblSampler, vec2f(NdotV, roughness)).rg;
+    // Explicit LOD: this is reached through per-pixel branches (authored vs fallback), where an
+    // implicit-derivative sample is not allowed. The LUT is a single-mip table, so LOD 0 is what
+    // the derivative-selected level would have been anyway.
+    let brdf = textureSampleLevel(iblBrdfLut, iblSampler, vec2f(NdotV, roughness), 0.0).rg;
     let F = fresnelSchlickRoughness(NdotV, F0, roughness);
     return prefiltered * (F * brdf.x + brdf.y) * metalMask;
 }

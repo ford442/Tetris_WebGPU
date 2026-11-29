@@ -52,6 +52,34 @@ describe('recordWebgpuProbe / getWebgpuProbe', () => {
   });
 });
 
+describe('buildWebgpuProbe failure stage', () => {
+  beforeEach(() => {
+    vi.stubGlobal('window', {});
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('a failed probe says how far the boot got: device by default, pipeline when told', () => {
+    expect(buildWebgpuProbe('ts', false, 'no-adapter').failedStage).toBe('device');
+    const probe = buildWebgpuProbe('ts', false, 'render pipeline "main pipeline" rejected: x', 'pipeline');
+    expect(probe.ok).toBe(false);
+    expect(probe.failedStage).toBe('pipeline');
+    expect(probe.reason).toContain('main pipeline');
+    expect(getWebgpuProbe()).toEqual(probe);
+  });
+
+  it('a successful probe carries no failedStage, and a later failed one replaces it', () => {
+    const ok = buildWebgpuProbe('ts', true);
+    expect(ok.ok).toBe(true);
+    expect('failedStage' in ok).toBe(false);
+    // preRender records ok:true after the device, then ok:false if a pipeline is rejected.
+    const failed = buildWebgpuProbe('ts', false, 'pipeline failed', 'pipeline');
+    expect(getWebgpuProbe()?.ok).toBe(false);
+    expect(getWebgpuProbe()).toBe(failed);
+  });
+});
+
 describe('buildWebgpuProbe', () => {
   const originalNavigator = globalThis.navigator;
 

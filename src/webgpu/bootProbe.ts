@@ -18,10 +18,19 @@ import { getLastPresentation, type PresentationInfo } from './presentation.js';
 
 export type ProbeRenderer = 'ts' | 'cpp';
 
+/**
+ * Where a failed boot stopped. `device`: no adapter/device (the original hard-fail). `pipeline`:
+ * a device was acquired but a render/compute pipeline the board needs was rejected — the renderer
+ * would have drawn nothing, which used to be reported as a successful probe.
+ */
+export type ProbeFailureStage = 'device' | 'pipeline';
+
 export interface WebgpuProbeResult {
   ok: boolean;
   browser: string;
   reason: string | null;
+  /** Set when `ok` is false: how far the boot got. Absent on success. */
+  failedStage?: ProbeFailureStage;
   adapter: string | null;
   /** Which adapter-request attempt succeeded (`power-preference` | `default` | `compatibility`), or null. */
   adapterAttempt: GpuAdapterAttempt | null;
@@ -93,6 +102,7 @@ export function buildWebgpuProbe(
   renderer: ProbeRenderer,
   ok: boolean,
   reasonOverride?: string | null,
+  failedStage: ProbeFailureStage = 'device',
 ): WebgpuProbeResult {
   const diagnostics = getLastGpuAcquireDiagnostics();
   const browser = detectBrowser();
@@ -101,6 +111,7 @@ export function buildWebgpuProbe(
     ok,
     browser,
     reason: rawReason ? annotateReasonForBrowser(rawReason, browser) : null,
+    ...(ok ? {} : { failedStage }),
     adapter: diagnostics.adapterDescription,
     adapterAttempt: diagnostics.adapterAttempt,
     renderer,

@@ -4,6 +4,14 @@
 
 import { BLOCK_FRAGMENT_UNIFORM_WGSL } from './uniforms.js';
 
+/** Rim/Fresnel uniforms (@binding(6)); the CPU layout is derived from this text. */
+export const FRESNEL_PARAMS_WGSL = `struct FresnelParams {
+    intensity: f32,
+    fresnelPower: f32,
+    hardDropBoost: f32,
+    _pad1: f32,
+};`;
+
 export const BLOCK_FRAGMENT_BINDINGS_WGSL = `
 ${BLOCK_FRAGMENT_UNIFORM_WGSL}
 @binding(1) @group(0) var<uniform> fUniforms : FragmentUniforms;
@@ -12,12 +20,7 @@ ${BLOCK_FRAGMENT_UNIFORM_WGSL}
 @binding(4) @group(0) var iblSpecular : texture_2d<f32>;
 @binding(5) @group(0) var<storage, read> dissolveField : array<f32, 200>;
 
-struct FresnelParams {
-    intensity: f32,
-    fresnelPower: f32,
-    hardDropBoost: f32,
-    _pad1: f32,
-};
+${FRESNEL_PARAMS_WGSL}
 @binding(6) @group(0) var<uniform> fresnelParams: FresnelParams;
 @binding(7) @group(0) var iblBrdfLut : texture_2d<f32>;
 @binding(8) @group(0) var iblSampler : sampler;

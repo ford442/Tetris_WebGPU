@@ -154,6 +154,44 @@ async function doAcquire(): Promise<DawnAcquire> {
   }
 }
 
+/**
+ * A device created with `requiredFeatures` (e.g. `timestamp-query`, which the default
+ * `acquireDawn()` device does not request). It comes from its OWN adapter: a WebGPU adapter is
+ * "consumed" by the first `requestDevice()`, so it cannot be a second device off `acquireDawn()`'s
+ * adapter. Use it instead of, not in addition to, `acquireDawn()` within one test file (vitest gives
+ * each file its own module registry, so files do not interfere). Resolves `{ ok: false, reason }`
+ * when the adapter lacks a feature, so callers skip with a printed reason.
+ */
+export async function acquireDawnWithFeatures(requiredFeatures: readonly GPUFeatureName[]): Promise<DawnAcquire> {
+  const icd = configureSoftwareVulkan();
+  let mod: typeof DawnModule;
+  try {
+    mod = await import('webgpu');
+  } catch (err) {
+    return { ok: false, reason: `the "webgpu" (Dawn Node) package failed to load: ${errText(err)}` };
+  }
+  try {
+    Object.assign(globalThis, mod.globals);
+    const gpu = mod.create([]);
+    pinned.push(gpu);
+    const adapter = await gpu.requestAdapter();
+    pinned.push(adapter);
+    if (!adapter) return { ok: false, reason: `requestAdapter() returned null (Vulkan: ${icd})` };
+    const missing = requiredFeatures.filter((f) => !adapter.features.has(f));
+    if (missing.length > 0) return { ok: false, reason: `adapter lacks required feature(s): ${missing.join(', ')}` };
+    const device = (await adapter.requestDevice({ requiredFeatures: [...requiredFeatures] })) as unknown as GPUDevice;
+    pinned.push(device);
+    const info = adapter.info as unknown as Partial<Record<'vendor' | 'architecture' | 'device' | 'description', string>>;
+    const description = [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' / ');
+    return {
+      ok: true,
+      gpu: { device, description: `${description || 'unnamed adapter'} via ${icd} [+${requiredFeatures.join(',')}]` },
+    };
+  } catch (err) {
+    return { ok: false, reason: `Dawn could not create a device with ${requiredFeatures.join(',')} (Vulkan: ${icd}): ${errText(err)}` };
+  }
+}
+
 function errText(err: unknown): string {
   return err instanceof Error ? err.message.split('\n')[0] : String(err);
 }

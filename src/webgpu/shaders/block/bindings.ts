@@ -6,10 +6,7 @@ import {
   createBlockTextureColorBindingView,
   createBlockTextureMaskBindingView,
 } from '../../blockTexture.js';
-import {
-  BLOCK_FRAGMENT_UNIFORM_SIZE,
-  BLOCK_VERTEX_UNIFORM_SIZE,
-} from './uniforms.js';
+import { blockVertexLayout } from './uniforms.js';
 import { AUTHORED_MATERIAL_PARAMS_SIZE } from '../../blockMaterial.js';
 import {
   BLOCK_FRAGMENT_BINDING_SPECS,
@@ -18,9 +15,10 @@ import {
 
 export { BLOCK_PIPELINE_BINDINGS, BLOCK_PIPELINE_BINDING_SPECS, BLOCK_FRAGMENT_BINDING_SPECS, BLOCK_VERTEX_BINDING_SPECS } from './bindings.wgsl.js';
 export {
-  BLOCK_FRAGMENT_UNIFORM_OFFSETS,
-  BLOCK_FRAGMENT_UNIFORM_SIZE,
-  BLOCK_VERTEX_UNIFORM_SIZE,
+  BLOCK_FRAGMENT_FIELDS,
+  BLOCK_VERTEX_UNIFORM_STRIDE,
+  blockVertexLayout,
+  createBlockFragmentUniforms,
 } from './uniforms.js';
 
 export interface BlockBindGroupResources {
@@ -64,7 +62,7 @@ export function createBlockBindGroupEntries(
       resource: {
         buffer: resources.vertexUniformBuffer,
         offset: vertexOffset,
-        size: BLOCK_VERTEX_UNIFORM_SIZE,
+        size: blockVertexLayout().size,
       },
     },
     {
@@ -72,7 +70,8 @@ export function createBlockBindGroupEntries(
       resource: {
         buffer: resources.fragmentUniformBuffer,
         offset: 0,
-        size: BLOCK_FRAGMENT_UNIFORM_SIZE,
+        // The whole buffer: it was created from the struct's derived size, so it IS the struct.
+        size: resources.fragmentUniformBuffer.size,
       },
     },
     { binding: 2, resource: blockColorView(resources.blockColorTexture ?? resources.blockTexture) },
@@ -124,9 +123,6 @@ export function assertBlockShaderBindings(vertexSource: string, fragmentSource: 
   }
   if (!fragmentSource.includes('struct FragmentUniforms')) {
     throw new Error('Block fragment shader missing FragmentUniforms struct');
-  }
-  if (!fragmentSource.includes('struct GlassParams')) {
-    throw new Error('Block fragment shader missing GlassParams struct');
   }
   if (!fragmentSource.includes('struct AuthoredMaterialParams')) {
     throw new Error('Block fragment shader missing AuthoredMaterialParams struct');

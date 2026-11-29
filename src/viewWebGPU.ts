@@ -98,6 +98,15 @@ import { PerfOverlay, isPerfOverlayEnabled } from './webgpu/perfOverlay.js';
 import type { PerfOverlayAdapterInfo } from './webgpu/perfOverlay.js';
 import { loadGameSettings } from './config/gameSettings.js';
 import { buildWebgpuProbe } from './webgpu/bootProbe.js';
+import { GpuPipelineError } from './webgpu/pipelineChecked.js';
+import { OffscreenPresentTarget } from './webgpu/offscreenPresent.js';
+import type { BlockFragmentUniforms } from './webgpu/shaders/block/uniforms.js';
+import type {
+  BackgroundUniforms,
+  FresnelUniforms,
+  ParticleComputeUniforms,
+  SceneUniforms,
+} from './webgpu/sceneUniforms.js';
 
 export default class View implements IView, ViewEventHost, WebGPUViewHost {
   readonly rendererName = 'webgpu' as const;
@@ -333,6 +342,14 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
 
   // Fresnel Rim Lighting uniform (new for Neon Bricklayer task)
   fresnelParamsUniform!: GPUBuffer;
+  /** `?present=offscreen` render target (tests); undefined on the normal canvas path. */
+  offscreenPresent?: OffscreenPresentTarget;
+  /** CPU copies of the per-frame uniform blocks; each is uploaded once per frame (see viewUniforms.ts). */
+  fragmentUniforms!: BlockFragmentUniforms;
+  sceneUniforms!: SceneUniforms;
+  backgroundUniforms!: BackgroundUniforms;
+  computeUniforms!: ParticleComputeUniforms;
+  fresnelUniforms!: FresnelUniforms;
   fresnelParams = {
       intensity: 0.65,
       fresnelPower: 2.8,
@@ -580,10 +597,24 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     // Scope pipeline/buffer creation so WGSL + allocation failures are logged
     // with actionable context instead of surfacing as opaque uncaptured errors.
     pushGpuErrorScopes(this, 'GPU resource setup');
+    let pipelineFailure: GpuPipelineError | null = null;
     try {
       await initGpuResources(this, presentationFormat);
+    } catch (err) {
+      if (!(err instanceof GpuPipelineError)) throw err;
+      pipelineFailure = err;
     } finally {
       await popGpuErrorScopes(this);
+    }
+
+    if (pipelineFailure) {
+      // A device we cannot draw with is a failed boot, not a successful probe followed by a blank
+      // board: record it (overwriting the `ok: true` probe above) and let createView() show the
+      // blocking overlay. The same applies to device-loss recovery, which re-runs this method.
+      renderLogger.error(pipelineFailure.message);
+      const failed = buildWebgpuProbe('ts', false, pipelineFailure.message, 'pipeline');
+      this.isWebGPU = { result: false, description: failed.reason ?? pipelineFailure.message };
+      return;
     }
 
     if (this.userGameSettings) {
@@ -630,20 +661,24 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
         this.fresnelParams.hardDropBoost = 0;
       }
     }
-    if (this.device) {
-      this.device.queue.writeBuffer(
-          this.fresnelParamsUniform,
-          0,
-          new Float32Array([
-              this.fresnelParams.intensity,
-              this.fresnelParams.fresnelPower,
-              this.fresnelParams.hardDropBoost,
-              0
-          ])
-      );
+    if (this.device && this.fresnelUniforms) {
+      const f = this.fresnelUniforms;
+      f.views.intensity[0] = this.fresnelParams.intensity;
+      f.views.fresnelPower[0] = this.fresnelParams.fresnelPower;
+      f.views.hardDropBoost[0] = this.fresnelParams.hardDropBoost;
+      f.upload(this.device.queue, this.fresnelParamsUniform);
     }
 
     executeRenderLoop(this, dt);
+  }
+
+  /** The texture the frame's final pass renders into: the canvas swap chain, or `?present=offscreen`. */
+  presentTexture(): GPUTexture {
+    if (this.presentation?.info.present === 'offscreen') {
+      this.offscreenPresent ??= new OffscreenPresentTarget(this.device, this.presentation.info.format);
+      return this.offscreenPresent.acquire(this.canvasWebGPU.width, this.canvasWebGPU.height);
+    }
+    return this.ctxWebGPU.getCurrentTexture();
   }
 
   /** Upload CPU playfield (Int8Array 200) to the GPU-resident board buffer. */
@@ -727,12 +762,13 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     this._lineClearActiveTimer = Math.max(0, this._lineClearActiveTimer - dt);
     this.writeLineClearUniforms(dt);
 
-    const pass = commandEncoder.beginComputePass({ label: 'line-clear dissolve pass' });
-    passTimers?.beginRegion(pass, 'dissolveCompute');
+    const pass = commandEncoder.beginComputePass({
+      label: 'line-clear dissolve pass',
+      timestampWrites: passTimers?.passWrites('dissolveCompute'),
+    });
     pass.setPipeline(this.lineClearComputePipeline);
     pass.setBindGroup(0, this.lineClearComputeBindGroup);
     pass.dispatchWorkgroups(Math.ceil(200 / 64));
-    passTimers?.endRegion(pass, 'dissolveCompute');
     pass.end();
   }
 

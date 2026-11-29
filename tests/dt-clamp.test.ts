@@ -47,6 +47,8 @@ describe('dt clamping', () => {
       playTimeMs: 0,
       simAccumMs: 0,
       hitStopFrames: 0,
+      presentationFailures: 0,
+      onPresentationFatal: vi.fn(),
       processBufferedAction: vi.fn(),
       handleInput: (dt: number) => { dtsSeenByInput.push(dt); },
       playScoringAudio: vi.fn(),

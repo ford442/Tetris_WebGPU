@@ -21,6 +21,8 @@
  * unit-tested with plain mocks.
  */
 
+import { resolvePresentMode, type PresentMode } from './offscreenPresent.js';
+
 /**
  * Default HDR peak, in the canvas's *encoded* (sRGB-curve) units where 1.0 is SDR white: 1.4 is
  * ~2.2x SDR white in linear light, deliberately conservative so it suits laptop panels as well
@@ -115,6 +117,8 @@ export interface PresentationInfo {
   displayHdr: boolean;
   /** `COPY_SRC` was added (`?capture`). */
   capture: boolean;
+  /** Where the final pass renders: the canvas swap chain, or (`?present=offscreen`, tests) a plain texture. */
+  present: PresentMode;
 }
 
 export interface PresentationState {
@@ -167,6 +171,8 @@ export interface PresentationOptions {
   hdrSetting?: boolean | null;
   /** Override `?capture` (tests). */
   capture?: boolean;
+  /** Override `?present` (tests). */
+  present?: PresentMode;
   /** Override the `(dynamic-range: high)` query (tests). */
   displayHdr?: boolean;
 }
@@ -214,6 +220,7 @@ export function presentationFromCppState(input: CppPresentationInput): Presentat
     hdrStatus,
     displayHdr,
     capture: false,
+    present: 'canvas',
   };
 }
 
@@ -286,6 +293,7 @@ export function configurePresentation(
     hdrStatus,
     displayHdr,
     capture,
+    present: options.present ?? resolvePresentMode(options.search),
   };
   lastPresentation = info;
   return { info, configuration };

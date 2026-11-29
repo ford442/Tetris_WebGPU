@@ -88,6 +88,12 @@ src/
     │   └── wgsl/block/      # Block WGSL source (see File Size Guidelines)
     ├── shaders.ts           # Barrel re-export (kept for import compatibility)
     ├── gpuContext.ts        # Adapter/device acquisition + acquire diagnostics
+    ├── uniformBlock.ts      # UniformBlock: byte layout DERIVED from the WGSL (webgpu-utils); named typed views; one upload
+    ├── sceneUniforms.ts     # Scene (grid+particle), background, particle-compute and Fresnel blocks (derived from their WGSL)
+    ├── blockVertexPack.ts   # Packs one block's VertexUniforms into the batch buffer at the derived offsets
+    ├── pipelineChecked.ts   # create{Render,Compute}PipelineChecked: async creation that REJECTS (GpuPipelineError) on a bad shader
+    ├── offscreenPresent.ts  # ?present=offscreen: last pass renders to a plain texture (E2E on SwiftShader, which cannot back a canvas)
+    ├── gpuPassTimers.ts     # timestampWrites pass timers (regions: particleCompute, dissolveCompute, mainPass, postProcess, bloom)
     ├── presentation.ts      # Canvas configure(): format / colour space / tone mapping / usage; ?hdr, ?capture
     ├── gpuLimits.ts         # Which limits are requested (derived from what is allocated) + probe report
     ├── renderResolution.ts  # Backing-store size policy (DPR cap, pixel budget, texture limit) + frame-time governor
@@ -190,7 +196,20 @@ index.html                   # HTML bootstrap
 - **Probe:** `window.webgpuProbe` (`src/webgpu/bootProbe.ts`) — `{ ok, browser,
   reason, adapter, adapterAttempt, renderer, features, limits, presentation }`, set on every boot attempt, success or failure.
 - **Overlay:** `src/webgpu/fatalBootOverlay.ts`.
+- **A device is not a renderer:** every pipeline the board needs is built with `createRenderPipelineAsync` /
+  `createComputePipelineAsync` (`pipelineChecked.ts`), which reject on a bad shader (the sync API returns an invalid
+  pipeline and the board silently draws nothing). A rejection re-records the probe as `ok: false, failedStage:
+  'pipeline'` (reason carries the shader's own compile error) and `createView()` shows the overlay (`data-stage="pipeline"`).
+  GPU chores and the mip-blit helper stay on the sync API on purpose: they have their own fallback and are not fatal.
 - **Docs:** `docs/webgpu-boot-probe.md`
+
+### Frame failure policy (presentation never owns the rules)
+- `controller/gameLoop.ts` draws each frame **once**, in **seconds**, **after** the rules step (hit-stop frames draw too).
+  It used to draw twice per frame (once with `dt` in milliseconds) and a throwing first render ended the whole loop, so
+  nothing ever advanced.
+- A frame that throws is reported once per streak and the loop continues (the rules already ran). After
+  `MAX_CONSECUTIVE_PRESENTATION_FAILURES` (30, half a second) in a row the match stops behind the blocking overlay
+  (`data-stage="runtime"`): a player must not keep playing a board nobody can see.
 
 ### Canvas presentation (what we ask the context for)
 - **Default (SDR):** `configure({ device, format: getPreferredCanvasFormat(), alphaMode: 'premultiplied', viewFormats: [] })`
@@ -208,6 +227,9 @@ index.html                   # HTML bootstrap
   `DEFAULT_HDR_PEAK` (1.4 encoded ≈ 2.2× SDR white), and re-expresses the result in Display P3 primaries.
   The helpers are `wgsl/postprocess/hdrOutput.wgsl`, binding-free and shared verbatim with the C++ post pass.
   HDR output forces the composite path (`PostProcessor`), since nothing else owns the tone map.
+- **Offscreen (tests only):** `?present=offscreen` renders the last pass into a plain texture instead of the canvas
+  swap chain (`offscreenPresent.ts`; `view.presentTexture()`), and `view.captureFrame()` reads it. Headless SwiftShader
+  cannot back a WebGPU canvas, so the E2E suite uses it for the TS renderer; the canvas stays blank. Never default.
 - **Resize** reuses `view.presentation.configuration` so acquisition and resize cannot drift; `?capture` adds `COPY_SRC`
   to it, and the C++ renderer receives the HDR choice as module options (see `cpp/README.md`).
 - **Features and limits:** `DESIRED_OPTIONAL_FEATURES` lists only features something reads
@@ -340,6 +362,9 @@ npm run cpp:test:native  # Host doctest suite for the pure C++ headers (cmake; n
 npm run cpp:size         # wasm/js size report (-- --base origin/main for a delta)
 npm run cpp:debug        # Debug Emscripten build
 npm run material:validate # Validate public/block-material.json + authored maps
+npm run wgsl:validate    # Compile every WGSL module with Tint (Dawn Node, software Vulkan); file:line on error
+npm run test:gpu         # WGSL compile, compute parity, uniform layouts, pass timers, checked pipelines (TETRIS_REQUIRE_GPU=1 to forbid skipping)
+npm run build && npm run e2e   # Playwright: boot policy, playability, deterministic-frame goldens (UPDATE_GOLDENS=1 to rewrite)
 ```
 
 **Try C++ renderer:** `npm run cpp:release` then open `?renderer=webgpu-cpp`
@@ -411,7 +436,7 @@ protocol or a static server at any prefix. `npm run preview` after a default bui
 2. **The C++ renderer build is optional** (needs emsdk): `npm run cpp:release`. It exits 0 only when `emcc` is absent (`TETRIS_CPP_REQUIRE_EMCC=1` — set in CI — makes that an error), and fails when no WebGPU port links (`TETRIS_CPP_WEBGPU=none` is the explicit Canvas2D-only opt-in).
 3. **GC avoidance in hot paths.** Pre-allocated arrays/objects in `Game` (`collisionCoordsCache`, `_updateResult`, `_tempPiece`, `_tSpinCorners`…), cached bound methods, one batched uniform write per frame. Don't allocate inside `update()` / `Frame()`.
 4. **Coordinates are Y-down** (`y = 0` is the top). SRS kick tables in `game/rotation.ts` are already adapted; don't paste Y-up tables from the wiki.
-5. **Shader uniform offsets are hardcoded on the CPU side** (`webgpu/viewPipelines.ts`, `viewUniforms.ts`, `webgpu/shaders/block/uniforms.ts` mirroring `wgsl/block/uniforms.wgsl`; C++ block uniforms are generated from `shared/authoredBlockUniforms.json`). Change a WGSL struct → update the offsets (`tests/block-uniform-layout.test.ts` guards the block struct).
+5. **Uniform layouts are derived from the WGSL, never written down twice.** `webgpu/uniformBlock.ts` (`UniformBlock`, via `webgpu-utils`) reflects the struct, validates the CPU field list against it in both directions at construction, and exposes typed views onto one `ArrayBuffer`: write by NAME (`frag.time[0] = t`), upload once per block per frame (`uploadFrameUniforms`), size the GPU buffer from `block.size`. No byte offsets, no per-field `writeBuffer`, no per-frame allocation. Keep structs boring: scalars in fours, `vec4f` for packed params, `array<vec4f, N>` (never `array<f32, N>` in a uniform), no nested structs, explicit `_pad*` to a 16-byte boundary. Add a member → add it to the block's field list; `tests/uniform-layout-dawn.test.ts` proves on a device that the shader reads what the CPU wrote. The post-process block still has its own packer, verified by the same test. C++ block uniforms are generated from `shared/authoredBlockUniforms.json`. `webgpu-utils` is pinned to the 1.x line on purpose: 2.x references `Float16Array` at import time and would break boot on Chrome < 135.
 6. **Canvas transparency:** the WebGPU canvas must use `alphaMode: 'premultiplied'` and the background pass must clear with alpha `0.0`, or the `<video>` portal disappears.
 7. **Movement/DAS/ARR runs in the animation-frame loop** (`controller.handleInput`, `input/dasArr.ts`), never in raw `keydown` handlers — it would lose auto-repeat and feel laggy.
 8. **GPU device lifecycle is centralised** in `webgpu/gpuContext.ts` (`acquireGpuContext`). Don't add ad-hoc `requestAdapter`/`requestDevice` calls; keep new pipeline setup inside `pushGpuErrorScopes`/`popGpuErrorScopes`. On an unexpected `device.lost` it shows a recovery overlay and re-runs `View.preRender()` once, then a permanent overlay plus a `tetris-webgpu-device-lost` window event.
@@ -429,7 +454,11 @@ protocol or a static server at any prefix. `npm run preview` after a default bui
 | Background video invisible | Opaque clear or wrong `alphaMode` (convention 6). |
 | `?renderer=webgpu-cpp` shows the fatal overlay | `public/cpp/tetris_renderer.wasm` missing/stale — `npm run cpp:release` (needs emsdk); there is no rescue by design. |
 | cpp edits not visible | Re-run `npm run cpp:release` and hard-refresh. |
-| `cpp:verify` / provenance test fails | A hashed input changed without a rebuild — rebuild with the pinned emsdk, commit `public/cpp`. |
+| `cpp:verify` / provenance test fails | A hashed input changed without a rebuild — rebuild with the pinned emsdk, commit `public/cpp`. The shared block WGSL (`pbrCore.wgsl`, `authoredMaterial.wgsl`, `authoredGlass.wgsl`) is hashed, so editing it rebuilds the C++ wasm too. |
+| Board blank, probe says `ok: true` | A pipeline was invalid and nothing said so. Pipelines on the boot path use `*PipelineChecked` (rejects → probe `failedStage: 'pipeline'` + overlay); check the console for the shader's compile error. |
+| `'dpdx' / 'textureSample' must only be called from uniform control flow` | A helper reached through a per-pixel branch calls an implicit-derivative builtin. Take derivatives once at the top of `main` (`surfaceDerivatives`) and pass them down; use `textureSampleLevel` in branches. |
+| Whole screen flat 50% grey for ~2 s after a level start | Not a render failure: the post shader inverts by `clamp(warpSurge * 0.5, 0, 0.5)`, `mix(c, 1-c, 0.5)` is always 0.5, and `triggerLevelUp` sets `warpSurge` ≈ 8.5 (decays with τ = 0.66 s). Tests advance `visualEffects.updateEffects(10)` before capturing. |
+| E2E: `captureFrame()` never resolves / next test boots for 30 s+ | SwiftShader runs ~1 frame/s; a free-running loop floods the GPU. Drive frames by hand (`captureWebgpuCanvas`) or use `cheapFrames()` (docs/gpu-testing.md). |
 
 ## Known hazards
 
@@ -439,6 +468,7 @@ protocol or a static server at any prefix. `npm run preview` after a default bui
 - **Rotation kicks:** `game/rotateFlow.ts` advances `kickIndex` twice per loop iteration (every second kick offset is skipped). It is long-standing behaviour that the T-Spin kick indices and tests depend on, so treat any change as a gameplay change, not a refactor.
 - **Video background:** relies on DOM layering (`z-index`) behind the transparent canvas; large aspect-ratio changes can drift the portal alignment.
 - **Block bind groups** are rebuilt per frame in some paths, which pressures the browser's resource tracker.
+- **Ghost-column UV math** in `viewUniforms.ts` assumes a 35° FOV and camera z 75 while the camera is built with 42° (`viewPipelines.ts`), so the background shader's ghost lane is not aligned with the active piece. Pre-existing; fixing it changes the look (and the `goldens/webgpu` frame).
 
 ## CI & deployment
 
@@ -471,6 +501,9 @@ Tests live in `tests/` (a few are co-located, e.g. `src/webgpu/materials.test.ts
 - `presentation.test.ts` / `bloom-composite-hdr.test.ts` / `cpp-hdr-post.test.ts` — canvas configuration, the SDR-pinned composite, and both HDR tone maps executed on a software adapter against CPU references
 - `render-resolution.test.ts` / `gpu-limits.test.ts` / `webgl2-context.test.ts` / `frame-capture.test.ts` — resolution policy, requested features/limits, pinned WebGL2 attributes, capture readback
 - `tests/e2e/presentation.spec.ts` — probe `presentation` / `?hdr` / Settings round trip / `?capture` configuration in a real browser
+- `uniform-layout-dawn.test.ts` — every uniform block read back on a device (incl. a negative control on the original hand-written layout); `uniform-block.test.ts` / `frame-uniforms.test.ts` — derived layout validation, named writes, one upload per block per frame
+- `gpu-pass-timers.test.ts` / `pipeline-checked.test.ts` / `game-loop-presentation.test.ts` — `timestampWrites` on a `timestamp-query` device, rejecting pipelines, one render per frame in seconds + the presentation-failure policy
+- `tests/e2e/playability.spec.ts` — the default renderer plays (piece falls, TIME runs, board draws, timers resolve) and a broken pipeline / throwing renderer is loud
 - `bot-wasm-core.test.ts` — bot memory contract (inside the page, nothing written at instantiation) + textbook placement counts
 - `bot-parity.test.ts` — bot ↔ real `Game`: shapes, kicks (incl. the quirk), collision, rotation, T-spin class, scoring points, attack rows, generator vs brute-force reachability, planned paths replayed on the engine
 - `bot-eval-search.test.ts` — every evaluator feature vs an independent reference; search decisions, determinism, resumability, node budget

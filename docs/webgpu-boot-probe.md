@@ -70,6 +70,7 @@ interface WebgpuProbeResult {
   ok: boolean;
   browser: string;           // 'chrome' | 'edge' | 'firefox' | 'safari' | 'opera' | 'other'
   reason: string | null;     // null on success
+  failedStage?: 'device' | 'pipeline'; // present only when ok is false: how far the boot got
   adapter: string | null;    // adapter description, when one was obtained
   adapterAttempt: 'power-preference' | 'default' | 'compatibility' | null; // ladder rung that won
   renderer: 'ts' | 'cpp';    // which renderer this probe is for
@@ -106,6 +107,20 @@ the browser dropped `toneMapping: { mode: 'extended' }` (no read-back through `g
 (`chrome://flags/#enable-unsafe-webgpu` vs `edge://flags/#enable-unsafe-webgpu`),
 and a failure reason is annotated with the flag relevant to the browser that
 hit it.
+
+**A device is not a working renderer.** `failedStage: 'device'` is the original failure (no adapter or device).
+`failedStage: 'pipeline'` means a device was acquired but a render/compute pipeline the board needs was rejected: the
+TS renderer builds them with `createRenderPipelineAsync` / `createComputePipelineAsync`
+(`src/webgpu/pipelineChecked.ts`), which REJECT on a bad shader, where the sync API returns an invalid pipeline and the
+board silently draws nothing (the old probe reported `ok: true` on exactly that). The probe is recorded `ok: true` once
+the device exists and re-recorded `ok: false, failedStage: 'pipeline'` if setup then rejects, with a `reason` like
+`render pipeline "main pipeline" rejected: fragment shader 1235:10: cannot assign to 'let x' (…)`. The overlay says
+"The renderer could not start" (`data-stage="pipeline"`) instead of "WebGPU is required" (`data-stage="device"`).
+Device-loss recovery re-runs the same setup and treats a rejected pipeline as a failed recovery.
+
+A renderer that boots and later keeps throwing is a third case, not a boot failure: after 30 consecutive failed frames
+the match stops behind the same overlay with `data-stage="runtime"` (`controller/gameLoop.ts`); the rules keep stepping
+until then.
 
 `window.webgpuProbe` is set on **every** boot attempt, success or failure —
 check it first when a report says "the board never showed up."

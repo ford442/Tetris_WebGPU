@@ -2,49 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  BLOCK_FRAGMENT_UNIFORM_WGSL,
-  BLOCK_FRAGMENT_UNIFORM_OFFSETS,
-  BLOCK_FRAGMENT_UNIFORM_SIZE,
-} from '../src/webgpu/shaders/block/uniforms.js';
+
+/**
+ * The C++ renderer's block uniforms, which ARE generated from one contract
+ * (shared/authoredBlockUniforms.json -> a C++ struct and its WGSL declaration). The TS renderer's
+ * block uniforms are different: their layout is derived from the WGSL at runtime and measured on a
+ * device by `uniform-layout-dawn.test.ts` (this file used to also hold a TS test that parsed offset
+ * COMMENTS out of the WGSL, which were wrong and let the P0 layout bug through; it is gone).
+ */
 
 const ROOT = process.cwd();
-
-/** Parses `fieldName : type, // N` (or `// N-M` range) lines out of a WGSL struct body. */
-function parseWgslFieldOffsets(wgsl: string): Record<string, number> {
-  const offsets: Record<string, number> = {};
-  const fieldLine = /^\s*(\w+)\s*:\s*.*,\s*\/\/\s*(\d+)/;
-  for (const line of wgsl.split('\n')) {
-    const match = line.match(fieldLine);
-    if (match) {
-      offsets[match[1]] = Number(match[2]);
-    }
-  }
-  return offsets;
-}
-
-describe('TS block-shader uniform layout (WGSL text vs CPU offsets)', () => {
-  const parsed = parseWgslFieldOffsets(BLOCK_FRAGMENT_UNIFORM_WGSL);
-
-  it('parses at least as many fields as BLOCK_FRAGMENT_UNIFORM_OFFSETS declares', () => {
-    expect(Object.keys(parsed).length).toBeGreaterThanOrEqual(
-      Object.keys(BLOCK_FRAGMENT_UNIFORM_OFFSETS).length,
-    );
-  });
-
-  it('every CPU-written offset matches the WGSL struct comment for that field', () => {
-    for (const [field, offset] of Object.entries(BLOCK_FRAGMENT_UNIFORM_OFFSETS)) {
-      expect(parsed[field], `WGSL struct has no offset comment for field "${field}"`).toBe(offset);
-    }
-  });
-
-  it('BLOCK_FRAGMENT_UNIFORM_SIZE is a 16-byte-aligned multiple that fits the last field', () => {
-    expect(parsed.iblEnable).toBe(200);
-    expect(parsed._structPad).toBe(216);
-    expect(BLOCK_FRAGMENT_UNIFORM_SIZE).toBeGreaterThanOrEqual(parsed._structPad + 4);
-    expect(BLOCK_FRAGMENT_UNIFORM_SIZE % 16).toBe(0);
-  });
-});
 
 /** Minimal size table — only the WGSL scalar/vector types the generated struct uses. */
 const WGSL_TYPE_SIZES: Record<string, number> = {

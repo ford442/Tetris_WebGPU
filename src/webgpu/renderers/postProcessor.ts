@@ -14,11 +14,18 @@ type PostProcessView = {
       source: GPUTextureView,
       destination: GPUTextureView,
       commandEncoder: GPUCommandEncoder,
+      timing?: { start?: GPURenderPassTimestampWrites; end?: GPURenderPassTimestampWrites },
     ) => void;
   };
   canvasWebGPU: HTMLCanvasElement;
   recreateRenderTargets: () => void;
   hdrPlayfield?: boolean;
+  /**
+   * The texture the final pass renders into. Absent = the canvas swap chain. The view provides it so
+   * `?present=offscreen` (software adapters that cannot back a canvas; see offscreenPresent.ts)
+   * can substitute a plain texture without this class knowing why.
+   */
+  presentTexture?: () => GPUTexture;
   /** HDR *output* (rgba16float / extended canvas). It must go through the bloom composite, which owns the tone map. */
   presentation?: { info: { hdr: boolean } };
   /** `?capture`: copies the presented frame out; absent otherwise. */
@@ -27,15 +34,11 @@ type PostProcessView = {
   gpuChores?: Pick<GpuChoreRunner, 'encodeLumaScan'>;
 };
 
+/** The slice of `GpuPassTimers` the post chain needs (timestampWrites for the descriptors). */
 type PassTimerLike = {
-  beginRegion(
-    encoder: GPUCommandEncoder | GPUComputePassEncoder | GPURenderPassEncoder,
-    region: 'postProcess' | 'bloom',
-  ): void;
-  endRegion(
-    encoder: GPUCommandEncoder | GPUComputePassEncoder | GPURenderPassEncoder,
-    region: 'postProcess' | 'bloom',
-  ): void;
+  passWrites(region: 'postProcess'): GPURenderPassTimestampWrites | undefined;
+  startWrites(region: 'bloom'): GPURenderPassTimestampWrites | undefined;
+  endWrites(region: 'bloom'): GPURenderPassTimestampWrites | undefined;
 };
 
 export class PostProcessor {
@@ -57,13 +60,12 @@ export class PostProcessor {
       const ppColorAttachment0 = (this.view._ppPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0];
       ppColorAttachment0.view = this.view._bloomInputTexture.createView();
 
+      this.view._ppPassDescriptor.timestampWrites = passTimers?.passWrites('postProcess');
       const ppPassEncoder = commandEncoder.beginRenderPass(this.view._ppPassDescriptor);
-      passTimers?.beginRegion(ppPassEncoder, 'postProcess');
       ppPassEncoder.setPipeline(this.view.postProcessPipeline);
       ppPassEncoder.setBindGroup(0, this.view.postProcessBindGroup);
       ppPassEncoder.setVertexBuffer(0, this.view.backgroundVertexBuffer);
       ppPassEncoder.draw(6);
-      passTimers?.endRegion(ppPassEncoder, 'postProcess');
       ppPassEncoder.end();
 
       const bloomInputView = this.view._bloomInputTexture.createView();
@@ -79,31 +81,31 @@ export class PostProcessor {
         this.view._bloomInputTexture.height,
       );
 
-      const screenTexture = this.view.ctxWebGPU.getCurrentTexture();
+      const screenTexture = (this.view.presentTexture?.() ?? this.view.ctxWebGPU.getCurrentTexture());
       const textureViewScreen = screenTexture.createView();
-      passTimers?.beginRegion(commandEncoder, 'bloom');
       this.view.bloomSystem.render(
         bloomInputView,
         textureViewScreen,
         commandEncoder,
+        passTimers
+          ? { start: passTimers.startWrites('bloom'), end: passTimers.endWrites('bloom') }
+          : undefined,
       );
-      passTimers?.endRegion(commandEncoder, 'bloom');
       this.view.frameCapture?.encode(commandEncoder, screenTexture);
       return;
     }
 
-    const screenTexture = this.view.ctxWebGPU.getCurrentTexture();
+    const screenTexture = (this.view.presentTexture?.() ?? this.view.ctxWebGPU.getCurrentTexture());
     const textureViewScreen = screenTexture.createView();
     const ppColorAttachment0 = (this.view._ppPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0];
     ppColorAttachment0.view = textureViewScreen;
 
+    this.view._ppPassDescriptor.timestampWrites = passTimers?.passWrites('postProcess');
     const ppPassEncoder = commandEncoder.beginRenderPass(this.view._ppPassDescriptor);
-    passTimers?.beginRegion(ppPassEncoder, 'postProcess');
     ppPassEncoder.setPipeline(this.view.postProcessPipeline);
     ppPassEncoder.setBindGroup(0, this.view.postProcessBindGroup);
     ppPassEncoder.setVertexBuffer(0, this.view.backgroundVertexBuffer);
     ppPassEncoder.draw(6);
-    passTimers?.endRegion(ppPassEncoder, 'postProcess');
     ppPassEncoder.end();
     this.view.frameCapture?.encode(commandEncoder, screenTexture);
   }

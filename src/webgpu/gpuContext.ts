@@ -44,6 +44,8 @@ export interface GpuDeviceLifecycleHost {
   device: GPUDevice;
   element?: HTMLElement;
   preRender?: () => Promise<void>;
+  /** Set by `preRender()` when (re-)initialisation failed without throwing (no device / rejected pipeline). */
+  isWebGPU?: { result: boolean; description?: string };
   onFatalDeviceLoss?: () => void;
   _recoveringDevice?: boolean;
   _deviceLost?: boolean;
@@ -571,6 +573,11 @@ async function handleDeviceLost(view: GpuDeviceLifecycleHost): Promise<void> {
     }
     // preRender re-runs acquireGpuContext + resource setup on a fresh device.
     await view.preRender!();
+    // preRender reports a failed re-init (no device, or a rejected pipeline) by flipping
+    // `isWebGPU.result` rather than throwing, so a recovery must check it.
+    if (view.isWebGPU?.result === false) {
+      throw new Error(view.isWebGPU.description || 're-init failed');
+    }
     if (view.device) {
       view._deviceLost = false;
       removeDeviceLostOverlay(view.element);
