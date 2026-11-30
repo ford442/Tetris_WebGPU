@@ -6,8 +6,16 @@
 
 import { expect, test } from '@playwright/test';
 
-import { badgeText, boot, collectConsole, expectConsole, FATAL_OVERLAY_ID, probe, rendererName } from './app.js';
-import { KNOWN_BROKEN_RENDERERS } from './knownIssues.js';
+import {
+  badgeText,
+  boot,
+  breakCppBlockPipeline,
+  collectConsole,
+  expectConsole,
+  FATAL_OVERLAY_ID,
+  probe,
+  rendererName,
+} from './app.js';
 
 test.describe('working adapter', () => {
   test('auto boots the TS WebGPU renderer and records a successful probe', async ({ page }) => {
@@ -36,21 +44,33 @@ test.describe('working adapter', () => {
     expectConsole('webgl2', log);
   });
 
-  test('?renderer=webgpu-cpp boots the C++ renderer', async ({ page }) => {
+  test('?renderer=webgpu-cpp boots the C++ renderer from the production build, with zero GPU errors', async ({ page }) => {
+    const log = collectConsole(page);
     await boot(page, { renderer: 'webgpu-cpp' });
-    const broken = KNOWN_BROKEN_RENDERERS['webgpu-cpp'];
-    if (broken) {
-      // Recorded failure: assert it is still *this* failure, so a fix fails loudly (delete the entry).
-      expect(
-        await probe(page),
-        `webgpu-cpp is in KNOWN_BROKEN_RENDERERS (${broken}) but it booted - delete the entry in tests/e2e/knownIssues.ts`,
-      ).toMatchObject({ ok: false, renderer: 'cpp', reason: expect.stringContaining('cpp-') });
-      await expect(page.locator(`#${FATAL_OVERLAY_ID}`)).toBeVisible();
-      return;
-    }
-    expect(await probe(page)).toMatchObject({ ok: true, renderer: 'cpp' });
+
+    expect(await probe(page)).toMatchObject({ ok: true, renderer: 'cpp', reason: null });
     expect(await rendererName(page)).toBe('webgpu-cpp');
     await expect(page.locator(`#${FATAL_OVERLAY_ID}`)).toHaveCount(0);
+
+    // Artifacts came from Vite's base (/tetris-webgpu/cpp/), not a guessed alias: the module URL says so.
+    const loaded = await page.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name));
+    expect(loaded.some((u) => u.endsWith('/tetris-webgpu/cpp/tetris_renderer.wasm'))).toBe(true);
+
+    // Let a few frames run so draw-time validation errors (not just setup ones) are collected.
+    await page.waitForTimeout(1500);
+    expectConsole('webgpu-cpp', log);
+    expect(log.errors.filter((e) => /GPU error|Validation|Invalid (Texture|Sampler|BindGroup)/i.test(e))).toEqual([]);
+  });
+
+  test('a C++ shader that fails to compile fails the boot instead of drawing nothing', async ({ page }) => {
+    await breakCppBlockPipeline(page);
+    await boot(page, { renderer: 'webgpu-cpp' });
+    await expect(page.locator(`#${FATAL_OVERLAY_ID}`)).toBeVisible();
+    expect(await probe(page)).toMatchObject({
+      ok: false,
+      renderer: 'cpp',
+      reason: expect.stringContaining('cpp init_renderer'),
+    });
   });
 });
 

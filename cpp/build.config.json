@@ -4,7 +4,11 @@
   "sources": [
     "src/renderer.cpp",
     "src/playfield_draw.cpp",
-    "src/gpu_renderer.cpp"
+    "src/gpu_renderer.cpp",
+    "src/gpu/context.cpp",
+    "src/gpu/resources.cpp",
+    "src/gpu/pipelines.cpp",
+    "src/gpu/frame.cpp"
   ],
   "includeDirs": [
     "src"
@@ -98,6 +102,11 @@
       "_is_gpu_renderer_active",
       "_set_block_texture_rgba",
       "_set_block_material_map_rgba",
+      "_begin_frame_capture",
+      "_get_capture_state",
+      "_get_capture_width",
+      "_get_capture_height",
+      "_get_capture_ptr",
       "_malloc",
       "_free"
     ],

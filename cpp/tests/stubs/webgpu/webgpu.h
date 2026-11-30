@@ -40,3 +40,19 @@ typedef struct WGPUTextureViewDescriptor {
   uint32_t mipLevelCount;
   uint32_t arrayLayerCount;
 } WGPUTextureViewDescriptor;
+
+/*
+ * The real header's WGPU_*_INIT macros start from the spec defaults (maxAnisotropy = 1,
+ * lodMaxClamp = 32, "undefined" enums). Same here, so a descriptor builder that forgets a field is
+ * exercised the way it is in the wasm build.
+ */
+#define WGPU_SAMPLER_DESCRIPTOR_INIT                                                               \
+  WGPUSamplerDescriptor {                                                                          \
+    WGPUAddressMode_ClampToEdge, WGPUAddressMode_ClampToEdge, WGPUAddressMode_ClampToEdge,         \
+        WGPUFilterMode_Nearest, WGPUFilterMode_Nearest, WGPUMipmapFilterMode_Nearest, 0.0f, 32.0f, \
+        1                                                                                          \
+  }
+#define WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT                              \
+  WGPUTextureViewDescriptor {                                          \
+    WGPUTextureFormat_RGBA8Unorm, WGPUTextureViewDimension_2D, 0, 1, 1 \
+  }

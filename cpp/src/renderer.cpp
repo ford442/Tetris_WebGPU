@@ -16,10 +16,6 @@
 #include "playfield_draw.h"
 #include "renderer_backend.h"
 
-#if defined(TETRIS_ENABLE_WEBGPU)
-#include <webgpu/webgpu.h>
-#endif
-
 using namespace tetris;
 
 static int g_width = 0;
@@ -37,6 +33,8 @@ int init_renderer(int width, int height) {
   memset(g_playfield, 0, sizeof(g_playfield));
   memset(&g_piece_state, 0, sizeof(g_piece_state));
 
+  // The bare element id: EmscriptenView creates `<canvas id="canvaswebgpu">`. The renderer derives
+  // the CSS selector the surface needs ("#canvaswebgpu") from it.
   const int gpu_ok = gpu_renderer_init("canvaswebgpu", g_width, g_height);
   g_backend = gpu_ok ? RENDERER_BACKEND_WEBGPU : RENDERER_BACKEND_CANVAS2D;
 
@@ -153,6 +151,34 @@ int is_gpu_renderer_active() {
 EMSCRIPTEN_KEEPALIVE
 int is_canvas_fallback_active() {
   return g_backend == RENDERER_BACKEND_CANVAS2D ? 1 : 0;
+}
+
+// --- Offscreen capture (?present=offscreen): the C++ twin of view.captureFrame() --------------
+
+EMSCRIPTEN_KEEPALIVE
+int begin_frame_capture() {
+  return gpu_renderer_capture_begin();
+}
+
+/** 0 = none, 1 = pending, 2 = ready, 3 = failed. */
+EMSCRIPTEN_KEEPALIVE
+int get_capture_state() {
+  return gpu_renderer_capture_state();
+}
+
+EMSCRIPTEN_KEEPALIVE
+int get_capture_width() {
+  return gpu_renderer_capture_width();
+}
+
+EMSCRIPTEN_KEEPALIVE
+int get_capture_height() {
+  return gpu_renderer_capture_height();
+}
+
+EMSCRIPTEN_KEEPALIVE
+const uint8_t* get_capture_ptr() {
+  return gpu_renderer_capture_pixels();
 }
 
 }  // extern "C"

@@ -31,7 +31,7 @@
     "-s",
     "MALLOC=emmalloc",
     "-s",
-    "EXPORTED_FUNCTIONS=[\"_init_renderer\",\"_resize_renderer\",\"_render_frame\",\"_render_dual_frame\",\"_update_playfield\",\"_get_playfield_ptr\",\"_get_piece_state_ptr\",\"_update_piece_state\",\"_get_renderer_backend\",\"_get_surface_hdr_state\",\"_is_gpu_renderer_active\",\"_set_block_texture_rgba\",\"_set_block_material_map_rgba\",\"_malloc\",\"_free\",\"_get_playfield_len\",\"_is_canvas_fallback_active\"]",
+    "EXPORTED_FUNCTIONS=[\"_init_renderer\",\"_resize_renderer\",\"_render_frame\",\"_render_dual_frame\",\"_update_playfield\",\"_get_playfield_ptr\",\"_get_piece_state_ptr\",\"_update_piece_state\",\"_get_renderer_backend\",\"_get_surface_hdr_state\",\"_is_gpu_renderer_active\",\"_set_block_texture_rgba\",\"_set_block_material_map_rgba\",\"_begin_frame_capture\",\"_get_capture_state\",\"_get_capture_width\",\"_get_capture_height\",\"_get_capture_ptr\",\"_malloc\",\"_free\",\"_get_playfield_len\",\"_is_canvas_fallback_active\"]",
     "-s",
     "EXPORTED_RUNTIME_METHODS=[\"ccall\",\"cwrap\",\"HEAP8\",\"HEAPU8\"]"
   ],
@@ -42,20 +42,24 @@
   "sources": [
     "cpp/src/renderer.cpp",
     "cpp/src/playfield_draw.cpp",
-    "cpp/src/gpu_renderer.cpp"
+    "cpp/src/gpu_renderer.cpp",
+    "cpp/src/gpu/context.cpp",
+    "cpp/src/gpu/resources.cpp",
+    "cpp/src/gpu/pipelines.cpp",
+    "cpp/src/gpu/frame.cpp"
   ],
-  "sourceHash": "e6c11c8cd06a30ba22955a63cf579065dd00a63bb772886910cad6cdcd813aaf",
-  "sourceFileCount": 27,
-  "wasmBytes": 60486,
-  "jsBytes": 52264,
+  "sourceHash": "730664b8b0d9a54269eaec136476a418dfaa2ddc67945954f72a1941ec18dd6b",
+  "sourceFileCount": 39,
+  "wasmBytes": 82657,
+  "jsBytes": 55151,
   "artifacts": {
     "js": {
-      "bytes": 52264,
-      "sha256": "42ad460dca103f708493bb1f8585c1fc21b84f727faaf21e5adfe46b40054024"
+      "bytes": 55151,
+      "sha256": "c71973c0f9c94ab19eb9c9b411df1009f8945a06f8ab435d2e6e6743d3896480"
     },
     "wasm": {
-      "bytes": 60486,
-      "sha256": "e90ca97e8b8ad37a6c64a880b405e2d71517252045c3119bc3c27c02bfccbd15"
+      "bytes": 82657,
+      "sha256": "b13b6d4e13a7819c3d8412582c207dda549ab56ba0684ed90f5cdb8d63e91729"
     }
   }
 }

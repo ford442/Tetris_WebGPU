@@ -86,8 +86,8 @@ describe('C++ renderer shaders are the TS shaders (checked, not promised)', () =
     expect(tsFragment).toContain(core);
   });
 
-  it('compose order in gpu_renderer.cpp matches the order the catalog compiles', () => {
-    const cpp = readFileSync(join(REPO_ROOT, 'cpp/src/gpu_renderer.cpp'), 'utf8');
+  it('compose order in gpu/pipelines.cpp matches the order the catalog compiles', () => {
+    const cpp = readFileSync(join(REPO_ROOT, 'cpp/src/gpu/pipelines.cpp'), 'utf8');
     const fn = cpp.slice(cpp.indexOf('compose_authored_block_wgsl()'));
     const body = fn.slice(0, fn.indexOf('\n}\n'));
     const found = [...body.matchAll(/\b(k\w+Wgsl)\b/g)].map((m) => m[1]);

@@ -1,14 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CppRendererLoader, PLAYFIELD_BYTES, WASM_CANDIDATES, JS_CANDIDATES } from '../src/viewCpp/CppRendererLoader.js';
+import { CppRendererLoader, PLAYFIELD_BYTES, cppAssetUrl } from '../src/viewCpp/CppRendererLoader.js';
 
 describe('CppRendererLoader paths', () => {
-  it('probes relative and root artifact paths like WasmCore', () => {
-    expect(JS_CANDIDATES).toContain('./cpp/tetris_renderer.js');
-    expect(JS_CANDIDATES).toContain('/cpp/tetris_renderer.js');
-    expect(WASM_CANDIDATES).toContain('./cpp/tetris_renderer.wasm');
-    expect(WASM_CANDIDATES).toContain('/cpp/tetris_renderer.wasm');
+  it('resolves artifacts under the Vite base, whatever it is', () => {
+    const page = 'https://example.test/some/page/index.html';
+    expect(cppAssetUrl('tetris_renderer.js', '/tetris-webgpu/', page)).toBe('https://example.test/tetris-webgpu/cpp/tetris_renderer.js');
+    expect(cppAssetUrl('tetris_renderer.wasm', '/', page)).toBe('https://example.test/cpp/tetris_renderer.wasm');
+    // './' (Tauri, any-prefix hosting) is relative to the page, never to the bundle's assets/ folder.
+    expect(cppAssetUrl('tetris_renderer.js', './', page)).toBe('https://example.test/some/page/cpp/tetris_renderer.js');
+    expect(cppAssetUrl('tetris_renderer.js', 'https://cdn.test/t', page)).toBe('https://cdn.test/t/cpp/tetris_renderer.js');
   });
 
   it('playfield buffer is 200 bytes (10×20)', () => {

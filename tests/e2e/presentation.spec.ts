@@ -18,7 +18,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { boot, collectConsole, expectConsole, FATAL_OVERLAY_ID, probe } from './app.js';
-import { KNOWN_BROKEN_RENDERERS } from './knownIssues.js';
 
 const FALLBACKS = ['tone-mapping-unsupported', 'configure-rejected'];
 
@@ -138,9 +137,6 @@ test.describe('?capture', () => {
 test.describe('C++ renderer presentation', () => {
   test('?hdr=1 reaches the C++ surface and the probe tells the truth', async ({ page }) => {
     await boot(page, { renderer: 'webgpu-cpp', query: { hdr: '1' } });
-    if (KNOWN_BROKEN_RENDERERS['webgpu-cpp']) {
-      test.skip(true, 'webgpu-cpp is a known-broken renderer in this environment');
-    }
     expect(await probe(page)).toMatchObject({ ok: true, renderer: 'cpp' });
     const p = await presentation(page);
     expect(p).toMatchObject({ hdrRequested: true, hdrSource: 'url' });
@@ -153,7 +149,6 @@ test.describe('C++ renderer presentation', () => {
 
   test('default stays SDR', async ({ page }) => {
     await boot(page, { renderer: 'webgpu-cpp' });
-    if (KNOWN_BROKEN_RENDERERS['webgpu-cpp']) test.skip(true, 'webgpu-cpp is a known-broken renderer in this environment');
     expect(await presentation(page)).toMatchObject({ hdr: false, hdrRequested: false, hdrStatus: 'off', colorSpace: 'srgb' });
   });
 });

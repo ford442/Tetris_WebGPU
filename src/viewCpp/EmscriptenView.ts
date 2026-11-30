@@ -156,10 +156,10 @@ export default class EmscriptenView implements IView, ViewEventHost {
     );
 
     if (!this.gpuDrawActive) {
+      // Best effort only, and never an error: createView hard-fails on `!isGpuReady` using the probe
+      // built above. A canvas that already holds a WebGPU context returns null here, and throwing
+      // would replace the real failure reason ("cpp init_renderer: ...") with a Canvas2D complaint.
       this.ctx2d = this.canvasWebGPU.getContext('2d', { alpha: true });
-      if (!this.cppModuleReady && !this.ctx2d) {
-        throw new Error('Canvas2D is not available for EmscriptenView placeholder.');
-      }
     }
 
     this.ready = true;
@@ -171,6 +171,16 @@ export default class EmscriptenView implements IView, ViewEventHost {
           ? `EmscriptenView: C++ Canvas2D fallback (${CppRendererLoader.getLoadedUrl()})`
           : 'EmscriptenView: TS Canvas2D placeholder (wasm not built)',
     );
+  }
+
+  /** True when the last pass writes an owned texture (`?present=offscreen`) that captureFrame() can read. */
+  get canCaptureFrame(): boolean {
+    return CppRendererLoader.isOffscreen();
+  }
+
+  /** The last presented frame as a PNG (`?present=offscreen` only), same contract as the TS view. */
+  captureFrame(): Promise<Blob> {
+    return CppRendererLoader.captureFrame();
   }
 
   /** True only when the cpp module is actually drawing via its WebGPU backend. */

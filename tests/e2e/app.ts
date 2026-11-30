@@ -57,7 +57,7 @@ export function expectConsole(renderer: RendererId, log: ConsoleLog): void {
 }
 
 /**
- * The TS WebGPU renderer presents OFFSCREEN in this suite (`?present=offscreen`, src/webgpu/offscreenPresent.ts).
+ * The TS WebGPU renderer and the C++ renderer present OFFSCREEN in this suite (`?present=offscreen`, src/webgpu/offscreenPresent.ts).
  *
  * Playwright's software adapter (headless SwiftShader) can configure a WebGPU canvas but cannot back one:
  * the first `getCurrentTexture()` logs "Could not find SharedImageBackingFactory ... WebgpuSwapChainTexture",
@@ -67,7 +67,7 @@ export function expectConsole(renderer: RendererId, log: ConsoleLog): void {
  */
 function usesOffscreenPresent(options: BootOptions): boolean {
   const r = options.renderer ?? 'auto';
-  return (r === 'webgpu' || r === 'auto') && !options.query?.present;
+  return (r === 'webgpu' || r === 'auto' || r === 'webgpu-cpp') && !options.query?.present;
 }
 
 export function bootUrl(options: BootOptions, seed = FRAME_FIXTURE.seed): string {
@@ -94,6 +94,24 @@ export async function breakBlockPipeline(page: Page): Promise<void> {
     const original = GPUDevice.prototype.createShaderModule;
     GPUDevice.prototype.createShaderModule = function (descriptor: GPUShaderModuleDescriptor) {
       if (descriptor.code.includes('vWorldPos : vec4f') && descriptor.code.includes('@fragment')) {
+        return original.call(this, { ...descriptor, code: descriptor.code.replace('@fragment', '@fragmen') });
+      }
+      return original.call(this, descriptor);
+    };
+  });
+}
+
+/**
+ * The C++ twin of {@link breakBlockPipeline}: the C++ block shader (the only module that declares the
+ * `instPos` instance attribute) gets a syntax error in its fragment stage. `createShaderModule` still
+ * returns an object — the error is reported asynchronously — which is exactly why the loader wraps
+ * `init_renderer` in a validation error scope.
+ */
+export async function breakCppBlockPipeline(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const original = GPUDevice.prototype.createShaderModule;
+    GPUDevice.prototype.createShaderModule = function (descriptor: GPUShaderModuleDescriptor) {
+      if (descriptor.code.includes('instPos : vec3f') && descriptor.code.includes('@fragment')) {
         return original.call(this, { ...descriptor, code: descriptor.code.replace('@fragment', '@fragmen') });
       }
       return original.call(this, descriptor);
@@ -247,12 +265,12 @@ export async function captureFrame(
 ): Promise<Buffer | null> {
   const page = await context.newPage();
   try {
-    if (renderer === 'webgpu') await lockQuality(page);
+    if (renderer === 'webgpu' || renderer === 'webgpu-cpp') await lockQuality(page);
     await boot(page, { renderer, deterministic: true });
     if ((await page.locator(`#${FATAL_OVERLAY_ID}`).count()) > 0) return null;
-    if (renderer === 'webgpu') {
+    if (renderer === 'webgpu' || renderer === 'webgpu-cpp') {
       // No presented frame exists to screenshot (see usesOffscreenPresent): read the offscreen target back.
-      return cropPng(await captureWebgpuCanvas(page, board), BOARD_CLIP);
+      return cropPng(await captureOffscreenCanvas(page, board), BOARD_CLIP);
     }
     await waitForVideoFrames(page);
     await showBoard(page, board);
@@ -268,7 +286,7 @@ export async function captureFrame(
 const LOCK_QUALITY_SETTINGS = { version: 1, adaptiveQuality: false, lockQuality: true } as const;
 
 /**
- * Draw `board` with the TS WebGPU renderer and read the frame back as a PNG of the whole canvas.
+ * Draw `board` with a WebGPU renderer (TS or C++) and read the offscreen frame back as a PNG of the whole canvas.
  *
  * SwiftShader executes a 720p frame in about a second while the rAF loop submits sixty a second, so a free-running
  * loop leaves an unbounded backlog and a readback never completes. The game loop is paused and exactly three frames are
@@ -276,7 +294,7 @@ const LOCK_QUALITY_SETTINGS = { version: 1, adaptiveQuality: false, lockQuality:
  * `exp(-t / 0.66 s)` and the post shader's inversion saturates while it is above 1 (a flat 50% grey), so the effect
  * clock is advanced on the CPU first: that costs no GPU frames.
  */
-export async function captureWebgpuCanvas(page: Page, board: 'fixture' | 'empty'): Promise<Buffer> {
+export async function captureOffscreenCanvas(page: Page, board: 'fixture' | 'empty'): Promise<Buffer> {
   await page.evaluate(() => (window as unknown as { controller: { pause(): void } }).controller.pause());
   const b64 = await page.evaluate(
     async ({ fixture, which }) => {
@@ -286,7 +304,7 @@ export async function captureWebgpuCanvas(page: Page, board: 'fixture' | 'empty'
           state: unknown;
           render(dt: number): void;
           captureFrame(): Promise<Blob>;
-          device: GPUDevice;
+          device?: GPUDevice;
           visualEffects: { updateEffects(dt: number): void };
         };
       };
@@ -308,7 +326,8 @@ export async function captureWebgpuCanvas(page: Page, board: 'fixture' | 'empty'
       const draw = async (): Promise<void> => {
         v.state = g.getState();
         v.render(1 / 60);
-        await v.device.queue.onSubmittedWorkDone();
+        // The TS view exposes its device; the C++ view's readback (captureFrame) waits on the GPU itself.
+        await v.device?.queue.onSubmittedWorkDone();
       };
       await draw();
       await draw();
