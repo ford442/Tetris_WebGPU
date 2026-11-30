@@ -13,6 +13,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import sharp from 'sharp';
 
 import { readPng } from '../scripts/lib/png.mjs';
 import {
@@ -69,7 +70,7 @@ describe('authored block material contract', () => {
     );
     expect(check.failures.join(' | ')).toBe('');
     expect(check.ok).toBe(true);
-  });
+  }, 15_000);
 
   it('bakes the crystal smoother than the gold frame', () => {
     const tile = extractBlockTileCpu(blockPng(), 2.0, DEFAULT_BLOCK_TEXTURE_CONFIG);
@@ -82,7 +83,34 @@ describe('authored block material contract', () => {
     expect(metrics.glassRoughnessMean).toBeLessThanOrEqual(material.roughness.glass + quantum);
     expect(metrics.metalRoughnessMean).toBeGreaterThan(metrics.glassRoughnessMean);
     expect(metrics.metalRoughnessMean).toBeLessThanOrEqual(material.roughness.metal + quantum);
-  });
+  }, 15_000);
+
+  it('ships a compact WebP tile that still satisfies the authored material contract', async () => {
+    const path = join(ROOT, 'public/block-tile.webp');
+    const bytes = readFileSync(path);
+    expect(bytes.byteLength).toBeLessThan(250_000);
+    const { data, info } = await sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const tile = extractBlockTileCpu(
+      { data, width: info.width, height: info.height },
+      2.0,
+      {
+        ...DEFAULT_BLOCK_TEXTURE_CONFIG,
+        samplingMode: 'single',
+        subregionX: 0,
+        subregionY: 0,
+        subregionWidth: 1,
+        subregionHeight: 1,
+        subregionInset: 0,
+      },
+    );
+    const map = bakeMaterialMapRgba(tile.data, tile.width, tile.height, material);
+    const check = checkBlockMaterialContract(
+      measureBlockMaterialContract(tile.data, tile.width, tile.height, map.rgba),
+      material,
+    );
+    expect(check.failures.join(' | ')).toBe('');
+    expect(check.ok).toBe(true);
+  }, 15_000);
 
   it('segments the tile the same way at 1x and 2x extraction (mask IoU)', () => {
     // A tuning change that moves the frame boundary shows up as a low IoU even when

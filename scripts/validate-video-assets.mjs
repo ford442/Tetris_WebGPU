@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /**
  * Validate level background MP4s under public/assets/video/.
- * Writes manifest.json for runtime probing. Optionally generates ffmpeg placeholders.
+ * Checks the checked-in manifest and video files. Manifest updates are explicit;
+ * release builds must not rewrite tracked files based on local optional videos.
  *
  * Usage:
- *   node scripts/validate-video-assets.mjs           # check + write manifest
+ *   node scripts/validate-video-assets.mjs           # check
+ *   node scripts/validate-video-assets.mjs --write-manifest
  *   node scripts/validate-video-assets.mjs --placeholders  # generate missing via ffmpeg
  */
 
@@ -19,6 +21,7 @@ const VIDEO_DIR = path.join(ROOT, 'public', 'assets', 'video');
 const MANIFEST_PATH = path.join(VIDEO_DIR, 'manifest.json');
 const LEVEL_COUNT = 15;
 const GENERATE_PLACEHOLDERS = process.argv.includes('--placeholders');
+const WRITE_MANIFEST = GENERATE_PLACEHOLDERS || process.argv.includes('--write-manifest');
 
 function hasFfmpeg() {
   const r = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' });
@@ -67,7 +70,6 @@ function writeManifest(files, generated) {
     basePath: './assets/video/',
     files: files.map((name) => ({ name })),
     generated,
-    builtAt: new Date().toISOString(),
   };
   fs.writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
   console.log(`[video-validate] wrote ${path.relative(ROOT, MANIFEST_PATH)} (${files.length} clips)`);
@@ -91,7 +93,7 @@ function main() {
   }
 
   const files = listPresent();
-  writeManifest(files, generated);
+  if (WRITE_MANIFEST) writeManifest(files, generated);
 
   const missing = [];
   for (let i = 1; i <= LEVEL_COUNT; i++) {

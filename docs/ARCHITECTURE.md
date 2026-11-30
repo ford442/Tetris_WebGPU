@@ -262,6 +262,8 @@ The go.1ink.us look is **data**, not shader constants:
 - `public/block-material.json` — glass curve, gold grade, roughness band, normal
   strength, map paths, contract thresholds. Validated against
   `shared/blockMaterialSchema.json` by both the runtime loader and `prebuild`.
+- `public/block.png` is the authoring atlas. Prebuild crops the live tile to
+  `public/block-tile.webp`; Vite omits the authoring atlas from `dist/`.
 - Packed material map: one RGBA texture, `R/G` = tangent normal, `B` = roughness,
   `A` = metallic. Baked from the extracted tile by `blockMaterialMaps.ts`; bound at
   `@binding(13)` in TS and C++, `u_blockMaterialMap` in WebGL2.
@@ -441,7 +443,7 @@ protocol or a static server at any prefix. `npm run preview` after a default bui
 7. **Movement/DAS/ARR runs in the animation-frame loop** (`controller.handleInput`, `input/dasArr.ts`), never in raw `keydown` handlers — it would lose auto-repeat and feel laggy.
 8. **GPU device lifecycle is centralised** in `webgpu/gpuContext.ts` (`acquireGpuContext`). Don't add ad-hoc `requestAdapter`/`requestDevice` calls; keep new pipeline setup inside `pushGpuErrorScopes`/`popGpuErrorScopes`. On an unexpected `device.lost` it shows a recovery overlay and re-runs `View.preRender()` once, then a permanent overlay plus a `tetris-webgpu-device-lost` window event.
 9. **Credentials come from the environment only** (`deploy.py` reads `DEPLOY_TOKEN`); never commit secrets. Verbose logging: `localStorage.setItem('tetris_debug', 'true')`.
-10. **Don't commit local/tool state or duplicates.** `.gitignore` covers `build/`, `.idea/`, `.playwright-mcp/`, `*.pid`, `diff.txt`, `*.orig`. The canonical block texture is `public/block.png`.
+10. **Don't commit local/tool state or duplicates.** `.gitignore` covers `build/`, `.idea/`, `.playwright-mcp/`, `*.pid`, `diff.txt`, `*.orig`. `public/block.png` is authoring-only; `public/block-tile.webp` is shipped.
 
 ## Common pitfalls
 
@@ -472,8 +474,8 @@ protocol or a static server at any prefix. `npm run preview` after a default bui
 
 ## CI & deployment
 
-- `.github/workflows/ci.yml` (PRs and `main`, Node 20 and 22): `npm ci` → `bot:generate --check` → `asbuild:release` → `cpp:verify` → `typecheck` → `lint` → `test` → `build`. `cpp-renderer.yml` rebuilds the C++ renderer with the pinned emsdk and fails if `public/cpp` differs. `copilot-setup-steps.yml` is setup-only, not a gate.
-- `package.json` `engines.node` is `>=20`.
+- `.github/workflows/ci.yml` (PRs and `main`, Node 22 and 24): `npm ci` → `bot:generate --check` → optimized `asbuild:release` → `cpp:verify` → `typecheck` → `lint` → `test` → `build` → asset budget + clean-tree checks. `cpp-renderer.yml` rebuilds the C++ renderer with the pinned emsdk and fails if `public/cpp` differs.
+- `package.json` `engines.node` is `>=22`.
 - Deploy: `deploy.py` uploads `dist/` (after `npm run build:all`) to the Contabo storage manager with `DEPLOY_TOKEN` from the environment. The removed `deploy_old.py` held a plaintext SFTP password that remains in git history and **must be rotated**.
 - Repo size: `.git` carries historical binary churn (wasm/png). Rewriting history (`git filter-repo --invert-paths --path build --path block.png --path public/block-2.png …`) is an optional, separate, coordinated step — never part of a normal PR.
 
@@ -484,7 +486,7 @@ Tests live in `tests/` (a few are co-located, e.g. `src/webgpu/materials.test.ts
 - `game-utils.test.ts` — Utility functions
 - `render-metrics.test.ts` — Render coordinate math
 - `renderer-preference.test.ts` — `webgpu-cpp` preference parsing
-- `block-material-contract.test.ts` — the visual contract, measured on `public/block.png`
+- `block-material-contract.test.ts` — the visual contract, measured on the authoring PNG and shipped WebP
 - `block-material-maps.test.ts` — packed-map bakers
 - `block-material-schema.test.ts` — material validation + uniform packing
 - `block-material-parity.test.ts` — TS / WebGL2 / C++ material parity + shader split

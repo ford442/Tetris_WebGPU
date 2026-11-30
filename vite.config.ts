@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import { resolveBase } from './scripts/lib/viteBase.mjs';
 
-/** Content hash for public/block.png — busts browser/CDN cache after texture edits. */
+/** Content hash for the production tile — busts browser/CDN cache after edits. */
 function blockTextureCacheKey(): string {
   try {
-    const buf = readFileSync('public/block.png');
+    const buf = readFileSync('public/block-tile.webp');
     return createHash('md5').update(buf).digest('hex').slice(0, 8);
   } catch {
     return 'missing';
@@ -22,5 +23,16 @@ export default defineConfig({
   },
   server: {
     allowedHosts: ['code.noahcohn.com', 'localhost'],
+  },
+  plugins: [{
+    name: 'omit-block-authoring-atlas',
+    closeBundle() {
+      const authoringPng = resolve('dist/block.png');
+      if (existsSync(authoringPng)) rmSync(authoringPng);
+    },
+  }],
+  build: {
+    target: 'es2022',
+    sourcemap: 'hidden',
   },
 });

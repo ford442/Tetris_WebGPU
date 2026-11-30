@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: ["20", "22"]
+        node-version: ["22", "24"]
 
     steps:
       - name: Checkout code
@@ -42,6 +42,9 @@ jobs:
 
       - name: Build release WASM
         run: npm run asbuild:release
+
+      - name: Verify release WASM build is current
+        run: git diff --exit-code
 
       # Pure Node, no emsdk: the committed public/cpp artifact must be the release build
       # of the pinned emcc (.emsdk-version) from the current cpp/shared sources.
@@ -69,3 +72,9 @@ jobs:
 
       - name: Build production bundle
         run: npm run build
+
+      - name: Check production asset budget
+        run: npm run build:budget
+
+      - name: Verify build leaves the checkout clean
+        run: git diff --exit-code

@@ -24,7 +24,7 @@ import {
 } from './blockTexture.js';
 
 export interface AuthoredBlockMaterialMaps {
-  /** Canonical albedo source (atlas or single tile). PNG — always present. */
+  /** Production albedo tile; authored source assets may use a larger PNG atlas. */
   albedo: string;
   /** Optional pre-compressed upgrade, used only when `texture-compression-bc` exists. */
   albedoKtx2?: string;
@@ -89,7 +89,7 @@ export interface AuthoredBlockMaterial {
 export const DEFAULT_AUTHORED_BLOCK_MATERIAL: AuthoredBlockMaterial = {
   version: 1,
   name: 'Reference gold + crystal',
-  maps: { albedo: 'block.png' },
+  maps: { albedo: 'block-tile.webp' },
   glass: {
     min: DEFAULT_GLASS_PARAMS.min,
     max: DEFAULT_GLASS_PARAMS.max,

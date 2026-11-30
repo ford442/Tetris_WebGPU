@@ -8,7 +8,7 @@ brick.
 ## The pipeline
 
 ```
-block.png (or .ktx2)
+block-tile.webp (generated from the authoring atlas; optional .ktx2 upgrade)
   └─ extract tile  (blockTextureExtract.ts / blockTileCpu.ts)
        ├─ albedo (RGB)
        ├─ metal mask (A)                      baked by blockMaskBake.ts
@@ -66,8 +66,8 @@ in the band the shader expects.
 
 These are measured in two places:
 
-- **`npm test`** runs the real extractor and bakers over `public/block.png` and checks
-  the metrics. This is the gate that catches a regression in the *heuristic* mask bake.
+- **`npm test`** runs the real extractor and bakers over `public/block.png` and the
+  generated `public/block-tile.webp`, checking the heuristic mask bake on both inputs.
 - **`npm run build`** runs `scripts/validate-block-material.mjs`, which validates the
   JSON and measures any checked-in mask PNG.
 
