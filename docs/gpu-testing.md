@@ -164,34 +164,27 @@ npx playwright show-report                   # after a CI run: download the e2e-
 
 ### Known-broken renderers
 
-`KNOWN_BROKEN_RENDERERS` in `knownIssues.ts` lists renderers that do not draw a correct board today. **Only
-`webgpu-cpp`** (it cannot load from the production build: `CppRendererLoader` ignores the Vite base). Its visual tests
-are declared `test.fail()`: they pass while the renderer is broken and fail with "expected to fail, but passed" the
-moment it is fixed — the cue to delete the entry, run `UPDATE_GOLDENS=1 npm run e2e`, and commit the goldens. The TS
-WebGPU renderer is not on the list and must not be: `playability.spec.ts` and its golden (`goldens/webgpu/`) fail if its
-board stops drawing.
+`KNOWN_BROKEN_RENDERERS` in `knownIssues.ts` lists renderers that do not draw a correct board today. **It is empty:**
+all three renderers boot from the production build and draw. The mechanism stays, strict both ways — a listed renderer
+must keep failing "the board draws its blocks" until its entry is deleted — so a regression can be parked deliberately
+instead of the gate being switched off. The TS WebGPU renderer must never be on it: `playability.spec.ts` and its golden
+(`goldens/webgpu/`) fail if its board stops drawing.
 
-### What SwiftShader cannot present
+Both WebGPU renderers present **offscreen** in this suite (`?present=offscreen`; a software adapter cannot back a canvas
+swap chain) and the frame is read back: `view.captureFrame()` on the TS view, and on the C++ view the wasm copies its
+last presented texture into a mappable buffer and pushes completion to `Module.onTetrisCapture` (a callback, not a
+poll: `page.clock` freezes every timer). The C++ golden is `goldens/webgpu-cpp/frame.png`.
 
-Playwright's software adapter (headless SwiftShader) can *configure* a WebGPU canvas — `getConfiguration()` reads it
-back, HDR included — but cannot **back** one: the first `getCurrentTexture()` logs `Could not find
-SharedImageBackingFactory … WebgpuSwapChainTexture`, the GPU process drops the device (`A valid external Instance
-reference no longer exists`) and the page can crash. It is the environment, not the game.
+**What the C++ boot test proves:** it boots from `dist/` exactly as shipped (`tests/e2e/server.mjs` has no `/cpp` alias),
+`init_renderer` and the first frame run inside validation error scopes (`src/viewCpp/gpuErrorScope.ts`) so any
+descriptor, bind-group or Tint error fails init, and no GPU error reaches the console. A second test injects a syntax
+error into the C++ block shader and requires a hard boot failure naming `cpp init_renderer`.
 
-So the suite renders the TS renderer's last pass **offscreen**: `?present=offscreen` (`src/webgpu/offscreenPresent.ts`;
-`tests/e2e/app.ts` adds it for `webgpu`/`auto` unless a test passes `query: { present: 'canvas' }`). Same passes, same
-shaders, same final format — only the destination of the last pass changes, and the existing capture path
-(`view.captureFrame()`) reads it back. Real-canvas presentation on a real GPU is a manual check.
+**What it does not prove:** the canvas swap-chain path (`wgpuSurfaceConfigure` + implicit present). SwiftShader's first
+`getCurrentTexture()` drops the device, so on this stack that path can only be checked on real hardware.
 
 Frame cost matters: a 720p frame takes about **a second** on SwiftShader (measure it: `view.passTimers.snapshot()`),
 while rAF submits sixty a second, so a free-running loop leaves an unbounded GPU backlog and a readback never completes.
 Tests that capture drive frames by hand and await each one; tests that let the loop run use `cheapFrames()` (low
 quality, 640×360) so the backlog does not slow the *next* test's boot. HDR tone maps and the capture readback are also
 run on Dawn (`bloom-composite-hdr`, `cpp-hdr-post`, `frame-capture`); seeing HDR highlights needs an HDR display.
-
-### App bug found while building this
-
-`src/viewCpp/CppRendererLoader.ts` probes absolute `/cpp/...` URLs and ignores Vite's base, so
-`?renderer=webgpu-cpp` cannot load from a build served under `/tetris-webgpu/`. `tests/e2e/server.mjs`
-aliases `/cpp/*` so the C++ path is still exercised; delete the alias when the loader honours
-`import.meta.env.BASE_URL`.

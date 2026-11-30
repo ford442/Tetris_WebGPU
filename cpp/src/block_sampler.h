@@ -18,6 +18,11 @@
  * therefore derived from the texture's real mip count — clamping to 4 over a
  * 1-level texture is a validation error, not parity. Once mip generation exists on
  * this path, kBlockTextureMaxLod is the only number to raise.
+ *
+ * These stay C descriptors (the host doctest suite compiles them against a tiny stub), so every one
+ * starts from its WGPU_*_INIT macro — never `= {}`. A zeroed C descriptor is not a default one:
+ * `maxAnisotropy = 0` and `sampleCount = 0` are validation errors. gpu/resources.cpp turns them
+ * into RAII wgpu:: handles.
  */
 
 #include <stdint.h>
@@ -36,7 +41,7 @@ inline WGPUSamplerDescriptor blockColorSamplerDescriptor(uint32_t mip_level_coun
   const uint32_t levels = mip_level_count > 0 ? mip_level_count : 1;
   const uint32_t max_lod = (levels - 1) < kBlockTextureMaxLod ? (levels - 1) : kBlockTextureMaxLod;
 
-  WGPUSamplerDescriptor desc = {};
+  WGPUSamplerDescriptor desc = WGPU_SAMPLER_DESCRIPTOR_INIT;
   desc.addressModeU = WGPUAddressMode_ClampToEdge;
   desc.addressModeV = WGPUAddressMode_ClampToEdge;
   desc.addressModeW = WGPUAddressMode_ClampToEdge;
@@ -52,7 +57,7 @@ inline WGPUSamplerDescriptor blockColorSamplerDescriptor(uint32_t mip_level_coun
 
 /** Nearest mip-0 sampler for the baked metal/glass alpha — no linear-filter halos. */
 inline WGPUSamplerDescriptor blockMaskSamplerDescriptor() {
-  WGPUSamplerDescriptor desc = {};
+  WGPUSamplerDescriptor desc = WGPU_SAMPLER_DESCRIPTOR_INIT;
   desc.addressModeU = WGPUAddressMode_ClampToEdge;
   desc.addressModeV = WGPUAddressMode_ClampToEdge;
   desc.addressModeW = WGPUAddressMode_ClampToEdge;
@@ -68,7 +73,7 @@ inline WGPUSamplerDescriptor blockMaskSamplerDescriptor() {
 /** Color view: full mip chain (capped at kBlockTextureMaxLod + 1), like TS. */
 inline WGPUTextureViewDescriptor blockColorViewDescriptor(uint32_t mip_level_count) {
   const uint32_t levels = mip_level_count > 0 ? mip_level_count : 1;
-  WGPUTextureViewDescriptor desc = {};
+  WGPUTextureViewDescriptor desc = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
   desc.format = WGPUTextureFormat_RGBA8Unorm;
   desc.dimension = WGPUTextureViewDimension_2D;
   desc.baseMipLevel = 0;
@@ -79,7 +84,7 @@ inline WGPUTextureViewDescriptor blockColorViewDescriptor(uint32_t mip_level_cou
 
 /** Mask view: mip 0 only of the same RGBA tile. */
 inline WGPUTextureViewDescriptor blockMaskViewDescriptor() {
-  WGPUTextureViewDescriptor desc = {};
+  WGPUTextureViewDescriptor desc = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
   desc.format = WGPUTextureFormat_RGBA8Unorm;
   desc.dimension = WGPUTextureViewDimension_2D;
   desc.baseMipLevel = 0;

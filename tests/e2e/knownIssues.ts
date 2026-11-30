@@ -23,12 +23,6 @@ export const KNOWN_CONSOLE_ISSUES: readonly KnownConsoleIssue[] = [
     why: 'a browser-initiated asset (favicon) 404s on every load',
     required: false,
   },
-  {
-    renderers: ['webgpu-cpp'],
-    pattern: /Tetris boot failed — WebGPU unavailable/,
-    why: 'the C++ renderer fails to init under the production base path (see KNOWN_BROKEN_RENDERERS)',
-    required: false,
-  },
 ];
 
 /**
@@ -40,10 +34,7 @@ export const KNOWN_CONSOLE_ISSUES: readonly KnownConsoleIssue[] = [
  * `webgpu` (the TS renderer) is NOT listed: it draws the board, plays, and its goldens are checked.
  * It must stay off this list; `tests/e2e/playability.spec.ts` fails if its board stops drawing.
  */
-export const KNOWN_BROKEN_RENDERERS: Partial<Record<RendererId, string>> = {
-  'webgpu-cpp':
-    'C++ renderer cannot init from the production build (CppRendererLoader ignores the Vite base)',
-};
+export const KNOWN_BROKEN_RENDERERS: Partial<Record<RendererId, string>> = {};
 
 export function classifyConsole(
   renderer: RendererId,

@@ -79,11 +79,12 @@ describe('shared authored-material WGSL', () => {
   });
 
   it('takes the authored gold/glass numbers from block-material.json, not C++ constants', () => {
-    const renderer = read('cpp/src/gpu_renderer.cpp');
+    const packing = read('cpp/src/uniform_packing.h');
+    const renderer = [read('cpp/src/gpu_renderer.cpp'), packing, read('cpp/src/gpu/resources.cpp')].join('\n');
     // These used to be hardcoded here (0.28f/0.92f) against the TS renderer's values.
     expect(renderer).not.toMatch(/constexpr float kAuthoredGlassMin\s*=/);
-    expect(renderer).toContain('fill_authored_material_uniforms(');
-    expect(renderer).toContain('generated/authored_block_material.h');
+    expect(packing).toContain('fill_authored_material_uniforms(');
+    expect(packing).toContain('generated/authored_block_material.h');
   });
 });
 

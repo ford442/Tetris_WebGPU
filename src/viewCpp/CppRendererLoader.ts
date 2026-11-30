@@ -20,6 +20,8 @@ import {
   type PresentationInfo,
 } from '../webgpu/presentation.js';
 import { loadGameSettings } from '../config/gameSettings.js';
+import { resolvePresentMode } from '../webgpu/offscreenPresent.js';
+import { GpuScopeError, withGpuErrorScope } from './gpuErrorScope.js';
 import {
   flattenPlayfieldGrid,
   packPieceState,
@@ -56,17 +58,20 @@ export const RendererBackend = {
 
 export type RendererBackendId = (typeof RendererBackend)[keyof typeof RendererBackend];
 
-export const JS_CANDIDATES = [
-  './cpp/tetris_renderer.js',
-  '/cpp/tetris_renderer.js',
-  '../cpp/tetris_renderer.js',
-];
-
-export const WASM_CANDIDATES = [
-  './cpp/tetris_renderer.wasm',
-  '/cpp/tetris_renderer.wasm',
-  '../cpp/tetris_renderer.wasm',
-];
+/**
+ * Absolute URL of a `public/cpp/` artifact, derived from Vite's `base` — the one thing that knows where
+ * the build is hosted: `/tetris-webgpu/` (Pages), `/` (dev), `./` (Tauri / any-prefix hosting) or a CDN
+ * URL. A relative base resolves against the page, not this bundle's `assets/` folder. There is exactly
+ * one candidate on purpose: probing alternatives used to let a wrong guess mask the real failure.
+ */
+export function cppAssetUrl(
+  file: string,
+  base: string = import.meta.env.BASE_URL,
+  pageUrl: string = typeof document !== 'undefined' ? document.baseURI : 'http://localhost/',
+): string {
+  const root = base.endsWith('/') ? base : `${base}/`;
+  return new URL(`${root}cpp/${file}`, pageUrl).href;
+}
 
 export interface CppRendererModule {
   cwrap(name: string, returnType: string | null, argTypes: string[]): (...args: unknown[]) => unknown;
@@ -102,37 +107,34 @@ function isWasmMagic(buffer: ArrayBuffer): boolean {
 }
 
 async function fetchWasmModule(): Promise<{ url: string; buffer: ArrayBuffer } | null> {
-  for (const url of WASM_CANDIDATES) {
-    try {
-      const res = await fetch(url);
-      if (!res.ok) {
-        renderLogger.warn(`[cpp] fetch ${url} failed: ${res.status}`);
-        continue;
-      }
-      const buffer = await res.arrayBuffer();
-      if (!isWasmMagic(buffer)) {
-        renderLogger.warn(`[cpp] ${url} is not a wasm module`);
-        continue;
-      }
-      return { url, buffer };
-    } catch (err) {
-      renderLogger.warn(`[cpp] fetch ${url} failed:`, err);
+  const url = cppAssetUrl('tetris_renderer.wasm');
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      renderLogger.warn(`[cpp] fetch ${url} failed: ${res.status}`);
+      return null;
     }
+    const buffer = await res.arrayBuffer();
+    if (!isWasmMagic(buffer)) {
+      renderLogger.warn(`[cpp] ${url} is not a wasm module`);
+      return null;
+    }
+    return { url, buffer };
+  } catch (err) {
+    renderLogger.warn(`[cpp] fetch ${url} failed:`, err);
+    return null;
   }
-  return null;
 }
 
 async function importCreateModule(): Promise<{ create: CreateModuleFn; jsUrl: string } | null> {
-  for (const jsUrl of JS_CANDIDATES) {
-    try {
-      const mod = await import(/* @vite-ignore */ jsUrl);
-      const create = (mod.default ?? mod.createTetrisRendererModule) as CreateModuleFn | undefined;
-      if (typeof create === 'function') {
-        return { create, jsUrl };
-      }
-    } catch (err) {
-      renderLogger.warn(`[cpp] import ${jsUrl} failed:`, err);
-    }
+  const jsUrl = cppAssetUrl('tetris_renderer.js');
+  try {
+    const mod = await import(/* @vite-ignore */ jsUrl);
+    const create = (mod.default ?? mod.createTetrisRendererModule) as CreateModuleFn | undefined;
+    if (typeof create === 'function') return { create, jsUrl };
+    renderLogger.warn(`[cpp] ${jsUrl} has no module factory export`);
+  } catch (err) {
+    renderLogger.warn(`[cpp] import ${jsUrl} failed:`, err);
   }
   return null;
 }
@@ -184,6 +186,14 @@ export class CppRendererLoader {
   private static setBlockTextureFn: ((ptr: number, w: number, h: number, len: number) => number) | null = null;
   private static setMaterialMapFn: ((ptr: number, w: number, h: number, len: number) => number) | null = null;
   private static blockTextureReady = false;
+  private static device: GPUDevice | null = null;
+  private static offscreen = false;
+  private static onCaptureDone: ((state: number) => void) | null = null;
+  private static beginCaptureFn: (() => number) | null = null;
+  private static captureStateFn: (() => number) | null = null;
+  private static captureWidthFn: (() => number) | null = null;
+  private static captureHeightFn: (() => number) | null = null;
+  private static capturePtrFn: (() => number) | null = null;
 
   static isLoaded(): boolean {
     return this.loaded;
@@ -277,7 +287,10 @@ export class CppRendererLoader {
       const ptr = this.module._malloc(bytes.length);
       try {
         this.module.HEAPU8.set(bytes, ptr);
-        const ok = this.setBlockTextureFn(ptr, extracted.width, extracted.height, bytes.length);
+        const setTexture = this.setBlockTextureFn;
+        const ok = await this.scoped('cpp block texture upload', () =>
+          setTexture(ptr, extracted.width, extracted.height, bytes.length),
+        );
         this.blockTextureReady = ok === 1;
         if (this.blockTextureReady) {
           renderLogger.info(
@@ -291,10 +304,11 @@ export class CppRendererLoader {
       if (this.blockTextureReady) {
         // Same bake the TS renderer uploads to @binding(13) — normals, roughness and
         // metallic from one packed RGBA map, so "polish" is not a TS-only feature.
-        this.uploadMaterialMap(extracted.canvas);
+        await this.uploadMaterialMap(extracted.canvas);
       }
       return this.blockTextureReady;
     } catch (err) {
+      if (err instanceof GpuScopeError) throw err; // a validation error is a failed init, not a skipped texture
       renderLogger.warn('[cpp] block texture upload failed:', err);
       return false;
     }
@@ -307,7 +321,7 @@ export class CppRendererLoader {
    * shared contract fallback, which is the same degradation the TS path takes. The
    * authored tile itself is already bound, so the frame still renders.
    */
-  private static uploadMaterialMap(tile: HTMLCanvasElement): boolean {
+  private static async uploadMaterialMap(tile: HTMLCanvasElement): Promise<boolean> {
     if (!this.module || !this.setMaterialMapFn || !this.module._malloc || !this.module._free) {
       return false;
     }
@@ -317,7 +331,10 @@ export class CppRendererLoader {
       const ptr = this.module._malloc(bytes.length);
       try {
         this.module.HEAPU8.set(bytes, ptr);
-        const ok = this.setMaterialMapFn(ptr, bake.width, bake.height, bytes.length);
+        const setMap = this.setMaterialMapFn;
+        const ok = await this.scoped('cpp material map upload', () =>
+          setMap(ptr, bake.width, bake.height, bytes.length),
+        );
         if (ok === 1) {
           renderLogger.info(`[cpp] material map uploaded (${bake.width}x${bake.height})`);
           return true;
@@ -328,6 +345,7 @@ export class CppRendererLoader {
         this.module._free(ptr);
       }
     } catch (err) {
+      if (err instanceof GpuScopeError) throw err;
       renderLogger.warn('[cpp] material map bake failed:', err);
       return false;
     }
@@ -368,6 +386,9 @@ export class CppRendererLoader {
       return false;
     }
 
+    this.offscreen = resolvePresentMode() === 'offscreen';
+    this.device = webgpuDevice;
+
     try {
       // TS owns the HDR policy (?hdr, Settings, display capability); C++ confirms the surface.
       const hdrIntent = resolveHdrIntent(undefined, readHdrSetting());
@@ -377,6 +398,10 @@ export class CppRendererLoader {
         preinitializedWebGPUDevice: webgpuDevice ?? undefined,
         tetrisHdrOutput: shouldRequestHdr(hdrIntent, displayHdr),
         tetrisHdrPeak: DEFAULT_HDR_PEAK,
+        // `?present=offscreen` (tests / diagnostics): the last pass writes an owned texture, because a
+        // software adapter can configure a canvas but not back one. Read it with captureFrame().
+        tetrisPresentOffscreen: this.offscreen,
+        onTetrisCapture: (state: number) => this.onCaptureDone?.(state),
       });
       this.module = instance;
       this.loadedUrl = `${imported.jsUrl} (wasm from ${wasmProbe.url})`;
@@ -422,7 +447,16 @@ export class CppRendererLoader {
         'number', 'number', 'number', 'number',
       ]) as (ptr: number, w: number, h: number, len: number) => number;
 
-      const ok = this.initFn(width, height);
+      this.beginCaptureFn = instance.cwrap('begin_frame_capture', 'number', []) as () => number;
+      this.captureStateFn = instance.cwrap('get_capture_state', 'number', []) as () => number;
+      this.captureWidthFn = instance.cwrap('get_capture_width', 'number', []) as () => number;
+      this.captureHeightFn = instance.cwrap('get_capture_height', 'number', []) as () => number;
+      this.capturePtrFn = instance.cwrap('get_capture_ptr', 'number', []) as () => number;
+
+      // Every GPU object init creates is validated here: a bad descriptor or shader produces an
+      // invalid object plus an async error, never a thrown exception or a failing return code.
+      const initFn = this.initFn;
+      const ok = await withGpuErrorScope(webgpuDevice, 'cpp init_renderer', () => initFn(width, height));
       if (ok !== 1) {
         throw new Error(`init_renderer returned ${ok}`);
       }
@@ -448,6 +482,10 @@ export class CppRendererLoader {
 
       await this.uploadBlockTexture();
 
+      // Draw-time errors (bind group vs layout, pipeline vs pass) only exist once something is drawn.
+      const renderFn = this.renderFn;
+      await withGpuErrorScope(webgpuDevice, 'cpp first frame', () => renderFn?.(0));
+
       this.loaded = true;
       renderLogger.info(`[cpp] module ready (backend=WebGPU) from ${this.loadedUrl}`);
       return true;
@@ -461,6 +499,58 @@ export class CppRendererLoader {
       this.reset();
       return false;
     }
+  }
+
+  /** `fn` inside validation scopes on the renderer's device (see gpuErrorScope.ts). */
+  private static scoped<T>(label: string, fn: () => T): Promise<T> {
+    if (!this.device) return Promise.resolve(fn());
+    return withGpuErrorScope(this.device, label, fn);
+  }
+
+  /** True when this module presents into an owned texture (`?present=offscreen`) instead of the canvas. */
+  static isOffscreen(): boolean {
+    return this.offscreen;
+  }
+
+  /**
+   * Read the last presented frame back as a PNG (`?present=offscreen` only). The copy and map happen
+   * on the GPU timeline inside wasm; this polls the capture state until it resolves.
+   */
+  static async captureFrame(timeoutMs = 30_000): Promise<Blob> {
+    if (!this.loaded || !this.offscreen || !this.beginCaptureFn) {
+      throw new Error('capture-disabled: C++ capture needs ?present=offscreen');
+    }
+    // Completion is pushed from the GPU's map callback (Module.onTetrisCapture), not polled: a test
+    // that fakes the page clock freezes every timer, and a poll loop on them would never wake.
+    const done = new Promise<number>((resolve) => {
+      this.onCaptureDone = resolve;
+    });
+    if (this.beginCaptureFn() !== 1) {
+      this.onCaptureDone = null;
+      throw new Error('capture-failed: could not start the readback');
+    }
+    const timeout = new Promise<number>((resolve) => setTimeout(() => resolve(-1), timeoutMs));
+    const state = await Promise.race([done, timeout]);
+    this.onCaptureDone = null;
+    if (state === -1) throw new Error('capture-timeout');
+    // The callback's word and the module's own state must agree before the heap is read.
+    if (state !== 2 || this.captureStateFn?.() !== 2) throw new Error('capture-failed: readback was rejected');
+    const width = this.captureWidthFn?.() ?? 0;
+    const height = this.captureHeightFn?.() ?? 0;
+    const ptr = this.capturePtrFn?.() ?? 0;
+    if (!this.module || width <= 0 || height <= 0 || ptr === 0) throw new Error('capture-failed: empty readback');
+    // Copy out of the wasm heap before anything can grow (and detach) it.
+    const pixels = new Uint8ClampedArray(width * height * 4);
+    pixels.set(this.module.HEAPU8.subarray(ptr, ptr + pixels.length));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('capture-failed: 2D context unavailable');
+    ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
+    return new Promise((resolve, reject) =>
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('capture-failed: PNG encode'))), 'image/png'),
+    );
   }
 
   static resize(width: number, height: number): void {
@@ -596,6 +686,14 @@ export class CppRendererLoader {
     this.setBlockTextureFn = null;
     this.setMaterialMapFn = null;
     this.blockTextureReady = false;
+    this.device = null;
+    this.offscreen = false;
+    this.beginCaptureFn = null;
+    this.captureStateFn = null;
+    this.captureWidthFn = null;
+    this.captureHeightFn = null;
+    this.capturePtrFn = null;
+    this.onCaptureDone = null;
     this.backend = RendererBackend.NONE;
     this.loaded = false;
   }

@@ -63,11 +63,13 @@ describe('build-cpp outputs', () => {
     expect(cmake).toContain('generate_cpp_shaders');
   });
 
-  it('gpu_renderer.cpp consumes the generated headers instead of hand-copied WGSL or offsets', () => {
+  it('the GPU modules consume the generated headers instead of hand-copied WGSL or offsets', () => {
     const blockWgsl = readFileSync(join(ROOT, 'cpp/src/shaders/block/authoredBlock.wgsl'), 'utf8');
-    const cppSrc = readFileSync(join(ROOT, 'cpp/src/gpu_renderer.cpp'), 'utf8');
-    expect(cppSrc).toContain('generated/shader_sources.h');
-    expect(cppSrc).toContain('generated/authored_block_uniforms.h');
+    const pipelines = readFileSync(join(ROOT, 'cpp/src/gpu/pipelines.cpp'), 'utf8');
+    const packing = readFileSync(join(ROOT, 'cpp/src/uniform_packing.h'), 'utf8');
+    const cppSrc = `${pipelines}\n${packing}\n${readFileSync(join(ROOT, 'cpp/src/gpu_renderer.cpp'), 'utf8')}`;
+    expect(pipelines).toContain('generated/shader_sources.h');
+    expect(packing).toContain('generated/authored_block_uniforms.h');
     // The uniform struct is generated from shared/authoredBlockUniforms.json; neither
     // the C++ source nor the shader may declare its own copy.
     expect(cppSrc).not.toContain('struct AuthoredBlockUniforms {');

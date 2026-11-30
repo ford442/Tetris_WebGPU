@@ -1,5 +1,5 @@
 # Host-side unit tests for the pure headers (piece_state.h, board_metrics.h,
-# math_utils.h, block_sampler.h). Built with the host compiler — no emsdk.
+# math_utils.h, block_sampler.h, instance_builder.h, uniform_packing.h, surface_selector.h). Built with the host compiler — no emsdk.
 # Configure with: cmake -S cpp -B build/cpp-native -DTETRIS_CPP_NATIVE_TESTS=ON
 #
 # doctest is a single header, fetched at configure time and verified against a pinned
@@ -28,14 +28,27 @@ add_custom_command(
   VERBATIM
 )
 
+# uniform_packing.h includes the generated uniform struct + authored material (cpp/src/generated/).
+# Same generators the wasm build runs; pure Node, no emcc.
+add_custom_target(generate_cpp_headers_for_tests
+  COMMAND "${NODE_EXECUTABLE}" "${TETRIS_REPO_ROOT}/scripts/generate-cpp-uniforms.mjs"
+  COMMAND "${NODE_EXECUTABLE}" "${TETRIS_REPO_ROOT}/scripts/generate-cpp-material.mjs"
+  WORKING_DIRECTORY "${TETRIS_REPO_ROOT}"
+  COMMENT "Generating cpp/src/generated/ for the host tests"
+  VERBATIM
+)
+
 add_executable(tetris_cpp_tests
   main.cpp
   board_metrics_test.cpp
   math_utils_test.cpp
   piece_state_test.cpp
   block_sampler_test.cpp
+  instance_builder_test.cpp
+  uniform_packing_test.cpp
   "${TETRIS_VECTORS_HEADER}"
 )
+add_dependencies(tetris_cpp_tests generate_cpp_headers_for_tests)
 target_include_directories(tetris_cpp_tests PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}"            # generated/parity_vectors.h
   "${CMAKE_CURRENT_SOURCE_DIR}/stubs"      # <webgpu/webgpu.h> subset

@@ -25,7 +25,9 @@ npm run dev
 | Path | Purpose |
 |------|---------|
 | `cpp/src/renderer.cpp` | Exported API (`init_renderer`, `render_frame`, `update_playfield`) |
-| `cpp/src/gpu_renderer.cpp` | WebGPU instanced cubes + link-time Canvas2D stub (not a runtime fallback) |
+| `cpp/src/gpu_renderer.cpp` | Facade over the GPU modules (owns the state; link-time Canvas2D stub, not a runtime fallback) |
+| `cpp/src/gpu/` | `context` (device + surface), `resources`, `pipelines`, `frame` (passes + offscreen readback) — `wgpu::` RAII from `webgpu/webgpu_cpp.h` |
+| `cpp/src/instance_builder.h`, `uniform_packing.h`, `surface_selector.h` | Pure logic (instances, uniform packing, canvas selector), covered by the host doctest suite |
 | `cpp/src/shaders/block/authoredBlock.wgsl` | C++ block shader plumbing — bindings, vertex stage, sampling order (the *look* comes from shared WGSL) |
 | `cpp/src/block_bindings.h` | Documented bind-group table: where C++ matches TS binding numbers and where it deliberately omits one |
 | `cpp/src/block_sampler.h` | Sampler/view descriptors ported from `src/webgpu/blockTexture.ts` |
@@ -35,7 +37,7 @@ npm run dev
 | `scripts/generate-cpp-shaders.mjs` | Embeds the WGSL into the header above; pure Node, no `emcc` needed |
 | `scripts/generate-cpp-uniforms.mjs` | Generates the uniform header from the shared contract; pure Node, no `emcc` needed |
 | `src/viewCpp/EmscriptenView.ts` | `IView` adapter — TS shell + wasm handoff |
-| `src/viewCpp/CppRendererLoader.ts` | Loads glue JS + wasm (WasmCore-style multi-path fetch) |
+| `src/viewCpp/CppRendererLoader.ts` | Loads glue JS + wasm from Vite's `base` (`cppAssetUrl`); validation error scopes around init |
 | `src/view/createView.ts` | Dynamic `import()` of EmscriptenView when pref is `webgpu-cpp` |
 | `public/cpp/tetris_renderer.js` | Emscripten glue (Vite serves at runtime) |
 | `public/cpp/tetris_renderer.wasm` | Compiled module |

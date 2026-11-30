@@ -18,13 +18,16 @@ int gpu_renderer_is_active(void);
  */
 int gpu_renderer_hdr_state(void);
 
-/** Initialize WebGPU surface + pipeline. canvas_selector is the HTML canvas id (no #). */
-int gpu_renderer_init(const char* canvas_selector, int width, int height);
+/**
+ * Initialize the WebGPU device, surface, resources and pipelines. `canvas_id` is the bare HTML
+ * element id (no '#'); the CSS selector the surface needs is derived from it. Returns 1 only when
+ * every resource and pipeline handle was created — there is no clear-only half-success.
+ */
+int gpu_renderer_init(const char* canvas_id, int width, int height);
 
 void gpu_renderer_resize(int width, int height);
 void gpu_renderer_shutdown(void);
 
-/** Draw locked + active + ghost blocks from playfield + optional piece state. */
 /** Begin frame (clear buffers). */
 void gpu_renderer_begin_frame(float dt);
 
@@ -44,6 +47,26 @@ int gpu_renderer_set_block_texture(const uint8_t* data, int width, int height, i
  * the renderer keeps a flat 1x1 stand-in and the shader uses the contract fallback.
  */
 int gpu_renderer_set_block_material_map(const uint8_t* data, int width, int height, int byte_len);
+
+/**
+ * Offscreen present (`?present=offscreen`, module option `tetrisPresentOffscreen`): the post pass
+ * writes an owned texture instead of the swap chain, which a software adapter cannot back. Returns 1
+ * in that mode.
+ */
+int gpu_renderer_is_offscreen(void);
+
+/**
+ * Start copying the last presented frame out (offscreen mode, 8-bit format only). Asynchronous:
+ * poll gpu_renderer_capture_state(). Returns 1 if a capture was started.
+ */
+int gpu_renderer_capture_begin(void);
+
+/** 0 = none, 1 = pending, 2 = ready, 3 = failed. */
+int gpu_renderer_capture_state(void);
+int gpu_renderer_capture_width(void);
+int gpu_renderer_capture_height(void);
+/** Tightly packed RGBA8, valid while state == 2 and until the next capture_begin / shutdown. */
+const uint8_t* gpu_renderer_capture_pixels(void);
 
 #ifdef __cplusplus
 }

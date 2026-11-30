@@ -141,8 +141,10 @@ cpp/                         # Emscripten C++ renderer (opt-in, parallel to asse
 ├── build.config.json        # Single source of truth: sources, flags, exports, port flags, size budget
 ├── CMakeLists.txt           # Second front end for build.config.json + TETRIS_CPP_NATIVE_TESTS host build
 ├── tests/                   # Host-side doctest suite for the pure headers (npm run cpp:test:native)
-├── src/renderer.cpp
-├── src/gpu_renderer.cpp     # WebGPU instanced cubes + initial post-process pass
+├── src/renderer.cpp         # exported C API (init/resize/render/capture)
+├── src/gpu_renderer.cpp     # facade: owns the renderer state, sequences the modules below
+├── src/gpu/                 # context (device+surface), resources, pipelines, frame passes + readback — wgpu:: RAII
+├── src/instance_builder.h, uniform_packing.h, surface_selector.h, block_sampler.h   # pure, doctest-covered
 ├── src/playfield_draw.cpp
 ├── src/shaders/             # block/authoredBlock.wgsl, postprocess/postprocess.wgsl
 └── README.md
@@ -160,6 +162,26 @@ index.html                   # HTML bootstrap
 - **Controller**: `controller.ts` (+ `controller/`, `input/`) handles input polling, game loop, and synchronization
 
 ### C++ Renderer (opt-in)
+- **Decision (recorded, #448 follows it): a different job, not a second TS look.** The C++ renderer draws only the
+  instanced blocks (shared block shader, shared camera) on a transparent canvas. It has no board frame, grid, backdrop,
+  bloom, particles or glass post stack, and no HUD alignment work; measured, ~92% of pixels differ from the TS frame
+  (`tests/e2e/visual.spec.ts` keeps that as a ceiling that may only go down). We are **not** chasing TS parity: that is a
+  second implementation of the whole look for no player-visible gain. #448 must not mean "reach parity". C++ earns its
+  place only where TS and AssemblyScript cannot go: a **headless/native renderer** (replay thumbnails and video, a
+  desktop build). The GPU code is plain `webgpu_cpp.h` for that reason: everything except `gpu/context.cpp` (the
+  Emscripten surface and `EM_JS`) is portable to Dawn. Until a native target exists, the browser path stays an
+  opt-in smoke test of the shared shader and the offscreen readback, nothing more. If no native consumer lands, retire it.
+- **Language boundaries:** TypeScript owns rules, UI and orchestration; AssemblyScript owns hot deterministic kernels
+  (collision, bot search); C++ must do something those two cannot.
+- **Hard rules learned the hard way** (enforced by `tests/cpp-source-rules.test.ts`): the surface wants a CSS selector
+  (`#canvaswebgpu`) while JS lookups want the bare id; descriptors are `wgpu::` structs or start from `WGPU_*_INIT`
+  (never `= {}`, which zeroes sampleCount/maxAnisotropy); never call `wgpuSurfacePresent` (emdawnwebgpu aborts; a canvas
+  presents implicitly); artifacts load from Vite's `base` (`cppAssetUrl`), never probed paths.
+- **Validation:** `CppRendererLoader` runs `init_renderer`, every texture upload and the first frame inside validation +
+  internal error scopes (`src/viewCpp/gpuErrorScope.ts`); any GPU error fails init (`cpp init_renderer: ...`).
+- **Offscreen/test present:** `?present=offscreen` renders the last pass into an owned texture; `view.captureFrame()` reads it
+  back. The canvas swap-chain path itself is only verifiable on real hardware (SwiftShader drops the device on the first
+  `getCurrentTexture()`).
 - **Switch:** `?renderer=webgpu-cpp` or `localStorage.tetris_renderer=webgpu-cpp`
 - **Build:** `npm run cpp:release` (requires [emsdk](https://emscripten.org/) — `source emsdk_env.sh`)
 - **Artifacts:** `public/cpp/tetris_renderer.{js,wasm}` + `public/cpp/build-info.json` (all committed; `build/` is scratch and never tracked)
