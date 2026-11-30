@@ -7,8 +7,8 @@
  *
  *   1. public/block-material.json validates against shared/blockMaterialSchema.json
  *      (the same schema the runtime loader uses, so a file that loads here loads there).
- *   2. Every map the material references exists in public/ and is a readable PNG of a
- *      sane size.
+ *   2. Every map the material references exists in public/ and is a readable PNG/WebP
+ *      (or an optional KTX2 file).
  *   3. When a mask-bearing map is checked in, its coverage satisfies the contract:
  *      mean metal over the border ring >= contract.borderMetalMin, mean glass over the
  *      centre disc >= contract.centerGlassMin, feather band <= contract.haloMaxFraction.
@@ -21,7 +21,7 @@
  * Exit code 1 fails the build. `--warn-only` reports without failing, for local use.
  *
  * KTX2 is never required: `maps.albedoKtx2` is validated if present, but a missing
- * compressed variant is not an error — the PNG path stays canonical.
+ * compressed variant is not an error.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -101,12 +101,20 @@ function checkMapFile(name, path, material) {
     notes.push(`maps.${name}: ${path} present (optional compressed variant, not decoded here)`);
     return;
   }
-  if (!path.endsWith('.png')) {
-    fail(`maps.${name}: ${path} must be a .png (or .ktx2 for the optional compressed variant)`);
+  if (!path.endsWith('.png') && !path.endsWith('.webp')) {
+    fail(`maps.${name}: ${path} must be a .png, .webp, or .ktx2`);
     return;
   }
 
   const buffer = readFileSync(absolute);
+  if (path.endsWith('.webp')) {
+    if (buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WEBP') {
+      fail(`maps.${name}: ${path} is not a readable WebP`);
+      return;
+    }
+    notes.push(`maps.${name}: ${path} WebP (${buffer.length} bytes)`);
+    return;
+  }
   let header;
   try {
     header = readPngHeader(buffer);

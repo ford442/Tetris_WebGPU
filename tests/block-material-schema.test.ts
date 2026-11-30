@@ -118,7 +118,7 @@ describe('AuthoredMaterialParams packing', () => {
     const overrides = materialGlassConfigOverrides(DEFAULT_AUTHORED_BLOCK_MATERIAL);
     expect(overrides.authoredGlassMin).toBe(DEFAULT_AUTHORED_BLOCK_MATERIAL.glass.min);
     expect(overrides.authoredGlassIor).toBe(DEFAULT_AUTHORED_BLOCK_MATERIAL.glass.ior);
-    expect(overrides.url).toBe('block.png');
+    expect(overrides.url).toBe('block-tile.webp');
     expect(overrides.maskUrl).toBeUndefined();
   });
 

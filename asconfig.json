@@ -1,0 +1,18 @@
+{
+  "targets": {
+    "debug": {
+      "outFile": "build/debug.wasm",
+      "debug": true,
+      "importMemory": true,
+      "runtime": "stub"
+    },
+    "release": {
+      "outFile": "build/release.wasm",
+      "optimizeLevel": 3,
+      "converge": true,
+      "noAssert": true,
+      "importMemory": true,
+      "runtime": "stub"
+    }
+  }
+}

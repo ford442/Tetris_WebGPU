@@ -2,7 +2,7 @@
   "version": 1,
   "name": "Reference gold + crystal",
   "maps": {
-    "albedo": "block.png"
+    "albedo": "block-tile.webp"
   },
   "glass": {
     "min": 0.8,

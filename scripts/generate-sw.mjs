@@ -24,7 +24,7 @@ function walkFiles(dir, prefix = '') {
     const stat = fs.statSync(full);
     if (stat.isDirectory()) {
       out.push(...walkFiles(full, rel));
-    } else if (!name.endsWith('.map') && name !== 'sw.js') {
+    } else if (!name.endsWith('.map') && name !== 'sw.js' && !rel.startsWith('assets/video/')) {
       out.push(rel.replace(/\\/g, '/'));
     }
   }

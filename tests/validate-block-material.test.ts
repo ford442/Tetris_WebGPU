@@ -35,6 +35,7 @@ function runInFixture(material: unknown | null): { status: number; output: strin
       join(dir, 'shared/blockMaterialSchema.json'),
     );
     copyFileSync(join(ROOT, 'public/block.png'), join(dir, 'public/block.png'));
+    copyFileSync(join(ROOT, 'public/block-tile.webp'), join(dir, 'public/block-tile.webp'));
     if (material !== null) {
       writeFileSync(join(dir, 'public/block-material.json'), JSON.stringify(material, null, 2));
     }
@@ -95,17 +96,16 @@ describe('validate-block-material.mjs', () => {
     expect(result.output).toContain('does not exist');
   });
 
-  it('fails on a non-PNG, non-KTX2 map', () => {
+  it('fails on a non-image map', () => {
     const bad = reference();
-    (bad.maps as Record<string, string>).albedo = 'block.webp';
+    (bad.maps as Record<string, string>).albedo = 'block.jpg';
     const result = runInFixture(bad);
     expect(result.status).toBe(1);
   });
 
-  it('reports the albedo dimensions it validated', () => {
-    const header = readPngHeader(readFileSync(join(ROOT, 'public/block.png')));
+  it('reports the generated WebP tile it validated', () => {
     const result = runInFixture(reference());
-    expect(result.output).toContain(`${header.width}x${header.height}`);
+    expect(result.output).toContain('block-tile.webp WebP');
   });
 });
 

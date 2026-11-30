@@ -5,7 +5,7 @@
   "main": "index.js",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "dev": "vite",
@@ -14,8 +14,8 @@
     "bot:generate": "node scripts/generate-bot-constants.mjs",
     "bot:bench": "vitest bench --run tests/bot-decision.bench.ts",
     "bot:selfplay": "vite-node scripts/bot-selfplay.ts",
-    "asbuild:debug": "node scripts/generate-bot-constants.mjs && mkdir -p build && asc assembly/index.ts --target debug --importMemory --outFile build/debug.wasm && mkdir -p public && cp build/debug.wasm public/debug.wasm",
-    "asbuild:release": "node scripts/generate-bot-constants.mjs && mkdir -p build && asc assembly/index.ts --target release --importMemory --outFile build/release.wasm && mkdir -p public && cp build/release.wasm public/release.wasm",
+    "asbuild:debug": "node scripts/generate-bot-constants.mjs && mkdir -p build && asc assembly/index.ts --config asconfig.json --target debug && mkdir -p public && cp build/debug.wasm public/debug.wasm",
+    "asbuild:release": "node scripts/generate-bot-constants.mjs && mkdir -p build && asc assembly/index.ts --config asconfig.json --target release && mkdir -p public && cp build/release.wasm public/release.wasm",
     "cpp:verify": "node scripts/verify-cpp-artifact.mjs",
     "cpp:lint": "node scripts/lint-cpp.mjs",
     "cpp:format": "node scripts/lint-cpp.mjs --fix",
@@ -26,9 +26,10 @@
     "build:cpp": "npm run cpp:release",
     "build:all": "npm run asbuild:release && npm run build:cpp && npm run build",
     "pretest": "node scripts/pretest.mjs",
-    "prebuild": "node scripts/validate-video-assets.mjs && node scripts/validate-block-material.mjs && node scripts/generate-pwa-icons.mjs",
+    "prebuild": "node scripts/build-block-texture.mjs && node scripts/validate-video-assets.mjs && node scripts/validate-block-material.mjs",
     "postbuild": "node scripts/generate-sw.mjs",
     "build:desktop": "node scripts/build-desktop.mjs",
+    "build:budget": "node scripts/check-build-budget.mjs",
     "pwa:icons": "node scripts/generate-pwa-icons.mjs",
     "video:validate": "node scripts/validate-video-assets.mjs",
     "video:placeholders": "node scripts/validate-video-assets.mjs --placeholders",
@@ -58,9 +59,10 @@
     "@webgpu/types": "^0.1.68",
     "assemblyscript": "^0.27.0",
     "eslint": "^9.39.1",
+    "globals": "^16.5.0",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0",
-    "globals": "^16.5.0",
+    "sharp": "^0.35.6",
     "typescript": "~5.8.3",
     "typescript-eslint": "^8.48.0",
     "vite": "^6.0.0",
