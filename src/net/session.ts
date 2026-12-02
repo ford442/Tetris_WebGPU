@@ -1,4 +1,5 @@
 import { generateReplaySeed } from '../replay/recorder.js';
+import { CURRENT_RULES_VERSION } from '../game/rulesVersion.js';
 import {
   DEFAULT_INPUT_DELAY,
   NetMessageType,
@@ -120,6 +121,7 @@ export class OnlineSession {
       p1Seed: (matchSeed + 1) >>> 0,
       inputDelay: DEFAULT_INPUT_DELAY,
       startFrame: countdownFrames,
+      rules: CURRENT_RULES_VERSION,
     };
     const msg: NetMessage = { type: NetMessageType.MatchStart, payload };
     this.lockstep.startMatch(payload);

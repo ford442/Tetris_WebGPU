@@ -1,10 +1,19 @@
 import type { GameModeId } from '../game/modes/types.js';
 import type { ReplayActionName } from './actions.js';
 import { actionNameToMask } from './actions.js';
+import { CURRENT_RULES_VERSION, parseRulesVersion, type RulesVersion } from '../game/rulesVersion.js';
+import { CHEESE_DEFAULT_ROWS, CHEESE_MIN_ROWS, CHEESE_MAX_ROWS } from '../game/modes/cheeseMode.js';
 
 export const REPLAY_TICK_MS = 1000 / 60;
-export const REPLAY_FORMAT_VERSION = 1 as const;
+export const REPLAY_FORMAT_VERSION = 2 as const;
 export const REPLAY_STORAGE_KEY = 'tetris_last_replay';
+const REPLAY_MODES = {
+  marathon: true, sprint: true, ultra: true, cheese: true, zen: true, versus: true,
+} satisfies Record<GameModeId, true>;
+
+function isGameModeId(value: unknown): value is GameModeId {
+  return typeof value === 'string' && Object.hasOwn(REPLAY_MODES, value);
+}
 
 /** Sparse frame → action mask entry. */
 export interface ReplayInputEvent {
@@ -14,13 +23,17 @@ export interface ReplayInputEvent {
 
 /** On-disk / shareable replay document (.ttr JSON). */
 export interface ReplayFile {
-  v: typeof REPLAY_FORMAT_VERSION;
+  v: 1 | typeof REPLAY_FORMAT_VERSION;
   seed: number;
   mode: GameModeId;
   tickMs: number;
   frames: number;
   /** Delta-encoded input stream (base64). */
   inputs: string;
+  rules?: RulesVersion;
+  cheeseRows?: number;
+  /** Old cheese files did not capture their randomly generated starting board. */
+  nonDeterministic?: true;
 }
 
 export interface ReplayHeader {
@@ -28,6 +41,8 @@ export interface ReplayHeader {
   mode: GameModeId;
   tickMs: number;
   frames: number;
+  rules?: RulesVersion;
+  cheeseRows?: number;
 }
 
 /** Encode sparse events as [u16 deltaFrame][u8 mask]… */
@@ -97,6 +112,8 @@ export function createReplayFile(
     tickMs: header.tickMs,
     frames: header.frames,
     inputs: encodeInputStream(events),
+    rules: header.rules ?? CURRENT_RULES_VERSION,
+    ...(header.mode === 'cheese' ? { cheeseRows: header.cheeseRows ?? CHEESE_DEFAULT_ROWS } : {}),
   };
 }
 
@@ -105,28 +122,35 @@ export function parseReplayFile(raw: unknown): ReplayFile {
     throw new TypeError('replay must be an object');
   }
   const o = raw as Record<string, unknown>;
-  if (o.v !== REPLAY_FORMAT_VERSION) {
+  if (o.v !== 1 && o.v !== REPLAY_FORMAT_VERSION) {
     throw new Error(`unsupported replay version: ${String(o.v)}`);
   }
   if (typeof o.seed !== 'number' || typeof o.inputs !== 'string') {
     throw new TypeError('invalid replay header');
   }
   const mode = o.mode;
-  if (
-    mode !== 'marathon' &&
-    mode !== 'sprint' &&
-    mode !== 'ultra' &&
-    mode !== 'versus'
-  ) {
+  if (!isGameModeId(mode)) {
     throw new TypeError('invalid replay mode');
   }
+  if (o.v === REPLAY_FORMAT_VERSION && o.rules === undefined) {
+    throw new Error('missing replay rules');
+  }
+  const rules = parseRulesVersion(o.rules);
+  if (o.v === 1 && rules !== 1) throw new Error('invalid rules for legacy replay');
+  if (o.cheeseRows !== undefined && (!Number.isInteger(o.cheeseRows) ||
+      (o.cheeseRows as number) < CHEESE_MIN_ROWS || (o.cheeseRows as number) > CHEESE_MAX_ROWS)) {
+    throw new TypeError('invalid cheese row count');
+  }
   return {
-    v: REPLAY_FORMAT_VERSION,
+    v: o.v,
     seed: o.seed >>> 0,
     mode,
     tickMs: typeof o.tickMs === 'number' ? o.tickMs : REPLAY_TICK_MS,
     frames: typeof o.frames === 'number' ? o.frames : 0,
     inputs: o.inputs,
+    rules,
+    ...(o.v === 1 && mode === 'cheese' ? { nonDeterministic: true as const } : {}),
+    ...(mode === 'cheese' ? { cheeseRows: (o.cheeseRows as number | undefined) ?? CHEESE_DEFAULT_ROWS } : {}),
   };
 }
 
@@ -139,6 +163,8 @@ export function toShareCode(file: ReplayFile): string {
     t: file.tickMs,
     f: file.frames,
     i: file.inputs,
+    r: file.rules,
+    c: file.cheeseRows,
   };
   return bytesToBase64(new TextEncoder().encode(JSON.stringify(compact)));
 }
@@ -153,6 +179,8 @@ export function fromShareCode(code: string): ReplayFile {
     tickMs: o.t,
     frames: o.f,
     inputs: o.i,
+    rules: o.r,
+    cheeseRows: o.c,
   });
 }
 

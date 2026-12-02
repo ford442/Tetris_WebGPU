@@ -1,4 +1,5 @@
 /** Binary game message types (data channel / WS relay). */
+import type { RulesVersion } from '../game/rulesVersion.js';
 export const NetMessageType = {
   MatchStart: 1,
   Input: 2,
@@ -34,6 +35,7 @@ export interface MatchStartPayload {
   p1Seed: number;
   inputDelay: number;
   startFrame: number;
+  rules?: RulesVersion;
 }
 
 export interface InputPayload {

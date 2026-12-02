@@ -7,6 +7,7 @@ import {
   type ReplayFile,
 } from './format.js';
 import { GameSimulator, simulateFrames } from './simulator.js';
+import { parseRulesVersion } from '../game/rulesVersion.js';
 
 const NO_MASKS: readonly number[] = [];
 
@@ -28,9 +29,9 @@ export class ReplayPlayback {
   private recordedChunks: Blob[] = [];
 
   constructor(file: ReplayFile) {
-    this.file = file;
-    this.inputMap = inputEventsToFrames(decodeInputStream(file.inputs));
-    this.sim = new GameSimulator(file.seed, file.mode);
+    this.file = parseReplayFile(file);
+    this.inputMap = inputEventsToFrames(decodeInputStream(this.file.inputs));
+    this.sim = new GameSimulator(this.file.seed, this.file.mode, parseRulesVersion(this.file.rules), this.file.cheeseRows);
   }
 
   get maxFrame(): number {
@@ -63,7 +64,7 @@ export class ReplayPlayback {
 
   scrubTo(targetFrame: number): void {
     const frame = Math.max(0, Math.min(targetFrame, this.maxFrame));
-    this.sim = simulateFrames(new GameSimulator(this.file.seed, this.file.mode), this.inputMap, frame);
+    this.sim = simulateFrames(new GameSimulator(this.file.seed, this.file.mode, parseRulesVersion(this.file.rules), this.file.cheeseRows), this.inputMap, frame);
     this.currentFrame = frame;
     this.onFrame?.(this.currentFrame, this.sim.game);
   }

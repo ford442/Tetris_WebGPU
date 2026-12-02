@@ -1,4 +1,6 @@
-import { type Piece, PieceGenerator } from './game/pieces.js';
+import { type Piece, PieceGenerator, createSeededRng } from './game/pieces.js';
+import { CURRENT_RULES_VERSION, type RulesVersion } from './game/rulesVersion.js';
+import { parseCheeseRowCount } from './game/modes/cheeseMode.js';
 import { CollisionDetector } from './game/collision.js';
 import { ScoringSystem, type ScoreEvent, type HighScoreManager } from './game/scoring.js';
 import { compactClearedRows, isPlayfieldEmpty, countGarbageCells, clearTopRows } from './game/lineUtils.js';
@@ -43,6 +45,9 @@ export interface GameOptions {
 }
 
 export default class Game implements ModeGameHooks {
+  rulesVersion: RulesVersion = CURRENT_RULES_VERSION;
+  cheeseRows = parseCheeseRowCount();
+  private cheeseRng: (() => number) | undefined;
   gameOver!: boolean;
   victory: boolean = false;
   modeElapsedMs: number = 0;
@@ -210,7 +215,7 @@ export default class Game implements ModeGameHooks {
     this.modeElapsedMs = 0;
   }
 
-  injectCheeseRows(rowCount: number, rng: () => number = Math.random): void {
+  injectCheeseRows(rowCount: number, rng: () => number = this.cheeseRng ?? Math.random): void {
     if (rowCount <= 0) return;
     injectGarbageRows(
       this.playfield,
@@ -447,7 +452,10 @@ export default class Game implements ModeGameHooks {
     }
   }
 
-  reset(options?: { seed?: number }): void {
+  reset(options?: { seed?: number; rulesVersion?: RulesVersion; cheeseRows?: number }): void {
+    if (options?.rulesVersion !== undefined) this.rulesVersion = options.rulesVersion;
+    this.cheeseRows = options?.cheeseRows ?? parseCheeseRowCount();
+    this.cheeseRng = options?.seed === undefined ? undefined : createSeededRng(options.seed ^ 0x43484545);
     if (options?.seed !== undefined) {
       this.pieceGenerator.setSeed(options.seed);
     }

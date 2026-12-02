@@ -154,6 +154,16 @@ index.ts                     # App entry point (UI creation, wiring)
 index.html                   # HTML bootstrap
 ```
 
+The application HUD template and its typed canvas/drawer references live in `src/ui/appUI.ts`;
+`index.ts` owns game/controller wiring. The HUD keeps primary actions visible and puts the
+secondary display and music controls in a keyboard-accessible settings drawer. Opening it pauses
+and closing it resumes an active single-player game; it is unavailable in active versus games.
+The pause menu still owns graphics quality, accessibility and detailed audio settings. The
+single-player next canvas is 120×200 intrinsically and scales proportionally. On narrow screens
+the render canvas is visually scaled and the HUD reflows above and below it; the separate video
+backdrop is not scaled with it. `tests/e2e/layout.spec.ts` checks the HUD and drawer at 1280×720,
+1920×1080 and 390×844.
+
 ## Architecture
 
 ### MVC Pattern
@@ -320,6 +330,13 @@ rAF → accumulate dt → per SIM_TICK_MS: input phase → FrameStepper.advance(
 - **Replay stream:** unchanged `[u16 delta][u8 mask]` (v1). Presses in one frame are OR-ed while that keeps
   `applyActionMask` order; otherwise extra delta-0 entries for the same frame keep them ordered
   (`inputEventsToFrames`). Old files still load (best-effort: they were recorded on the variable-dt clock).
+- **Rules version:** new replay JSON and share codes use format v2 and carry `rules` (1 = historical skipped SRS kick tests,
+  2 = all five SRS tests in order). Format v1 without rules means 1; missing rules in v2 and unknown values are rejected. The fifth test has
+  index 4 and promotes a T-spin mini. New seeded cheese runs use an independent seeded hole RNG and
+  record `cheeseRows`; v1 cheese recordings did not record their random holes and load marked
+  `nonDeterministic: true` because their original boards cannot be recovered.
+  MatchStart appends an optional rules byte; old messages mean 1. New hosts send 2, but older clients
+  ignore trailing bytes, so mixed-version online games can desync until capability negotiation is added.
 - **Sync only:** the step is CPU/WASM; `Game.hardDrop()` completes lock, clear, score and spawn before it
   returns. `Game.updateAsync` / `hardDropAsync` (GPU line detect) are no longer on the rules path.
 - **Determinism tests:** `tests/sim-clock.test.ts` (live loop with uneven deltas vs `GameSimulator` vs the
@@ -340,7 +357,7 @@ rAF → accumulate dt → per SIM_TICK_MS: input phase → FrameStepper.advance(
 ### CPU opponent (placement search in WASM)
 - **What:** a pure, headless bot — move generator → evaluator → resumable beam search over hold + the visible next queue — in `assembly/bot/`, wrapped by `src/bot/`. It plays `vs CPU` (`?mode=versus-cpu[&cpu=easy|normal|hard|expert]`), powers the **H** hint overlay, and drives headless self-play. Full design, memory map and tuning loop: `docs/BOT.md`.
 - **One wasm, two memories:** it lives in `release.wasm` (same module as collision) but a `BotCore` always instantiates its **own** 1-page memory, so it runs on the main thread, in a module Worker, and never touches the shared board memory. The module has **no static data** (AssemblyScript would place it over the boards); every table is built by `botInit()`. `tests/bot-wasm-core.test.ts` proves instantiation writes nothing.
-- **Same rules as the game, pinned by tests:** the SRS kick tables (including the `kickIndex` quirk above), the T-spin classifier and the lock/rotation reachability are a bit-exact port; `tests/bot-parity.test.ts` drives the real `Game` and the bot through the same random positions and a brute-force reachability search and requires identical answers.
+- **Same current rules as the game, pinned by tests:** the SRS kick tables, T-spin classifier and lock/rotation reachability are a bit-exact port; `tests/bot-parity.test.ts` and `shared/srsVectors.json` exercise both implementations. The bot targets current rules only; legacy replay playback replays inputs without a bot.
 - **Speaks the replay mask language:** `BotPlayer.nextMask()` returns the same `REPLAY_ACTION` bitmask a keyboard produces (one action per 60 Hz tick), so bot games record/replay like human ones and plug into `GameSimulator.tick(mask)`.
 - **Shared data, never copied:** `shared/versusAttack.json` is the garbage table (`src/versus/garbage.ts` reads it; AssemblyScript reads it through `assembly/bot/generated.ts`), `shared/botWeights.json` the evaluator weights, `shared/botDataSchema.json` their schema. `npm run bot:generate` writes the generated file; CI fails if it is stale.
 - **Hints taint the run:** using **H** sets `Game.assistUsed`, which keeps the run off the leaderboards.
@@ -489,7 +506,7 @@ protocol or a static server at any prefix. `npm run preview` after a default bui
 - **WebGPU resource management** (`viewWebGPU.ts` + `webgpu/`): no wrapper engine — `GPUDevice`, buffers, bind groups and pipelines are managed by hand. The `View` constructor starts async init (`preRender`); the render loop guards `!this.device`, but calling view methods from the controller before init completes can crash if unguarded.
 - **Input timing:** rules run on the fixed sim clock (see *Sim clock*); key state comes from DOM events and every mutation must go through `FrameStepper.press()` — a direct `game.movePieceLeft()` from the controller would not be recorded and breaks replay/lockstep parity.
 - **Shared WASM boards:** every `Game` on the same `wasmBoardId` shares one 200-byte collision buffer. Never interleave ticks of two board-0 `Game`s (tests run them one after the other).
-- **Rotation kicks:** `game/rotateFlow.ts` advances `kickIndex` twice per loop iteration (every second kick offset is skipped). It is long-standing behaviour that the T-Spin kick indices and tests depend on, so treat any change as a gameplay change, not a refactor.
+- **Rotation kicks:** legacy rules intentionally skip kick indices 1 and 3; current rules try all five in order. Never change either version in place: recorded replays depend on them.
 - **Video background:** relies on DOM layering (`z-index`) behind the transparent canvas; large aspect-ratio changes can drift the portal alignment.
 - **Block bind groups** are rebuilt per frame in some paths, which pressures the browser's resource tracker.
 - **Ghost-column UV math** in `viewUniforms.ts` assumes a 35° FOV and camera z 75 while the camera is built with 42° (`viewPipelines.ts`), so the background shader's ghost lane is not aligned with the active piece. Pre-existing; fixing it changes the look (and the `goldens/webgpu` frame).
@@ -529,7 +546,7 @@ Tests live in `tests/` (a few are co-located, e.g. `src/webgpu/materials.test.ts
 - `gpu-pass-timers.test.ts` / `pipeline-checked.test.ts` / `game-loop-presentation.test.ts` — `timestampWrites` on a `timestamp-query` device, rejecting pipelines, one render per frame in seconds + the presentation-failure policy
 - `tests/e2e/playability.spec.ts` — the default renderer plays (piece falls, TIME runs, board draws, timers resolve) and a broken pipeline / throwing renderer is loud
 - `bot-wasm-core.test.ts` — bot memory contract (inside the page, nothing written at instantiation) + textbook placement counts
-- `bot-parity.test.ts` — bot ↔ real `Game`: shapes, kicks (incl. the quirk), collision, rotation, T-spin class, scoring points, attack rows, generator vs brute-force reachability, planned paths replayed on the engine
+- `bot-parity.test.ts` / `srs-versioned.test.ts` — bot ↔ real `Game`: shapes, current kicks, legacy replay rules, collision, rotation, T-spin class, scoring points, attack rows, generator vs brute-force reachability, planned paths replayed on the engine
 - `bot-eval-search.test.ts` — every evaluator feature vs an independent reference; search decisions, determinism, resumability, node budget
 - `sim-clock.test.ts` / `replay-recorder.test.ts` — one sim clock: live loop (uneven deltas, hit-stop) == `GameSimulator` == recorded `.ttr` via `ReplayPlayback.scrubTo` == `VersusLockstepSim` board 0; single gravity integrator; recorder ordering
 - `bot-selfplay.test.ts` — seeded 200-piece self-play regression, replay round trip, humanizing cadence, CPU-vs-CPU versus

@@ -549,7 +549,7 @@ export function renderMainScreen(view: ViewEventHost, state: GameState): void {
   // Handle T-Spin Ready indicator
   const tSpinIndicator = document.getElementById('tspin-indicator');
   if (tSpinIndicator) {
-    if (state.isTSpinReady && !state.isGameOver) {
+    if (state.isTSpinReady !== 'none' && !state.isGameOver) {
       tSpinIndicator.classList.add('active');
       // Trigger particles occasionally while T-Spin is ready
       if (Math.random() < 0.1 && state.activePiece) {
@@ -664,7 +664,7 @@ export function renderMainScreen(view: ViewEventHost, state: GameState): void {
   void view.renderPlayfield_WebGPU(state);
   const queue = state.nextQueue?.length ? state.nextQueue : [state.nextPiece];
   if (queue.length > 1) {
-    renderNextQueue(view.nextPieceContext, queue, view.currentTheme, queue.length <= 3 ? 20 : 16);
+    renderNextQueue(view.nextPieceContext, queue, view.currentTheme, 22);
   } else {
     view.renderPiece(view.nextPieceContext, state.nextPiece, 22);
   }

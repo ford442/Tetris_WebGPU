@@ -22,6 +22,7 @@ export class ReplayUI {
   private panel: HTMLElement;
   private slider: HTMLInputElement;
   private frameLabel: HTMLElement;
+  private warning: HTMLElement;
   private shareInput: HTMLInputElement;
   private playback: ReplayPlayback | null = null;
   private lastFile: ReplayFile | null = null;
@@ -42,6 +43,7 @@ export class ReplayUI {
       </div>
       <input type="range" id="replay-scrub" min="0" max="1" value="0" aria-label="Replay scrub" />
       <p id="replay-frame-label" class="replay-frame-label">frame 0 / 0</p>
+      <p id="replay-warning" role="status"></p>
       <div class="replay-io">
         <button type="button" id="replay-download-btn">Download .ttr</button>
         <button type="button" id="replay-webm-btn">Export WebM</button>
@@ -54,6 +56,7 @@ export class ReplayUI {
 
     this.slider = this.panel.querySelector('#replay-scrub') as HTMLInputElement;
     this.frameLabel = this.panel.querySelector('#replay-frame-label') as HTMLElement;
+    this.warning = this.panel.querySelector('#replay-warning') as HTMLElement;
     this.shareInput = this.panel.querySelector('#replay-share-code') as HTMLInputElement;
 
     this.panel.querySelector('#replay-play-btn')?.addEventListener('click', () => this.playback?.play());
@@ -79,6 +82,9 @@ export class ReplayUI {
     saveReplayToStorage(file);
     this.shareInput.value = toShareCode(file);
     this.playback = new ReplayPlayback(file);
+    this.warning.textContent = this.playback.replayFile.nonDeterministic
+      ? 'Legacy cheese replay: the original random garbage was not saved; playback may differ.'
+      : '';
     this.playback.setCallbacks({
       onFrame: (frame) => this.renderReplayFrame(frame),
       onEnd: () => this.updateFrameLabel(this.playback?.frame ?? 0),

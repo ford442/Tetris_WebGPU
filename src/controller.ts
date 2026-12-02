@@ -388,7 +388,7 @@ export default class Controller {
     this.game.reset({ seed });
     this.stepper.reset();
     this.simAccumMs = 0;
-    this.replayRecorder.start(seed, this.game.modeId);
+    this.replayRecorder.start(seed, this.game.modeId, this.game.rulesVersion, this.game.cheeseRows);
     this.lastReplayFile = null;
   }
 

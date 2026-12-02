@@ -8,6 +8,7 @@ import {
   type MatchStartPayload,
 } from './types.js';
 import type { NetMessage } from './types.js';
+import { parseRulesVersion } from '../game/rulesVersion.js';
 
 export interface LockstepCallbacks {
   onTick?(result: VersusTickResult): void;
@@ -55,7 +56,7 @@ export class LockstepEngine {
     this.p1Inputs.clear();
     this.remoteHashes.clear();
     this.framesWithoutAdvance = 0;
-    this.sim.reset(this.matchSeed);
+    this.sim.reset(this.matchSeed, parseRulesVersion(payload.rules));
     this.phase = this.simFrame >= this.startFrame ? 'playing' : 'countdown';
   }
 

@@ -4,6 +4,7 @@ import {
   type DisconnectReasonId,
   type NetMessage,
 } from './types.js';
+import { parseRulesVersion } from '../game/rulesVersion.js';
 
 const MATCH_START_SIZE = 1 + 4 + 4 + 4 + 1 + 4;
 const INPUT_SIZE = 1 + 4 + 1 + 1;
@@ -27,7 +28,9 @@ function decodeDisconnectReason(byte: number): DisconnectReasonId {
 export function encodeNetMessage(msg: NetMessage): Uint8Array {
   switch (msg.type) {
     case NetMessageType.MatchStart: {
-      const buf = new Uint8Array(MATCH_START_SIZE);
+      const version = msg.payload.rules;
+      if (version !== undefined) parseRulesVersion(version);
+      const buf = new Uint8Array(MATCH_START_SIZE + (version === undefined ? 0 : 1));
       const view = new DataView(buf.buffer);
       let o = 0;
       buf[o++] = msg.type;
@@ -36,6 +39,7 @@ export function encodeNetMessage(msg: NetMessage): Uint8Array {
       view.setUint32(o, msg.payload.p1Seed >>> 0, true); o += 4;
       buf[o++] = msg.payload.inputDelay & 0xff;
       view.setUint32(o, msg.payload.startFrame >>> 0, true);
+      if (version !== undefined) buf[MATCH_START_SIZE] = version;
       return buf;
     }
     case NetMessageType.Input: {
@@ -92,6 +96,8 @@ export function decodeNetMessage(data: ArrayBuffer | Uint8Array): NetMessage {
   switch (type) {
     case NetMessageType.MatchStart: {
       if (buf.length < MATCH_START_SIZE) throw new Error('truncated MatchStart');
+      if (buf.length > MATCH_START_SIZE + 1) throw new Error('invalid MatchStart size');
+      if (buf.length > MATCH_START_SIZE) parseRulesVersion(buf[MATCH_START_SIZE]);
       return {
         type: NetMessageType.MatchStart,
         payload: {
@@ -100,6 +106,7 @@ export function decodeNetMessage(data: ArrayBuffer | Uint8Array): NetMessage {
           p1Seed: view.getUint32(9, true),
           inputDelay: buf[13]!,
           startFrame: view.getUint32(14, true),
+          ...(buf.length > MATCH_START_SIZE ? { rules: parseRulesVersion(buf[MATCH_START_SIZE]) } : {}),
         },
       };
     }
