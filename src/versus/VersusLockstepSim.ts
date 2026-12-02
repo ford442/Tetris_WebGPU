@@ -3,6 +3,7 @@ import { FrameStepper } from '../replay/frameStepper.js';
 import { hashPlayfield } from '../replay/boardHash.js';
 import { attackRowsFromClear } from './garbage.js';
 import { createGarbageRngFactory } from './garbageRng.js';
+import { CURRENT_RULES_VERSION, type RulesVersion } from '../game/rulesVersion.js';
 
 export interface VersusTickResult {
   frame: number;
@@ -55,11 +56,11 @@ export class VersusLockstepSim {
     this.reset(matchSeed);
   }
 
-  reset(matchSeed: number): void {
+  reset(matchSeed: number, rulesVersion: RulesVersion = CURRENT_RULES_VERSION): void {
     this.garbageFactory0 = createGarbageRngFactory(matchSeed, 0);
     this.garbageFactory1 = createGarbageRngFactory(matchSeed, 1);
-    this.g0.reset({ seed: matchSeed >>> 0 });
-    this.g1.reset({ seed: (matchSeed + 1) >>> 0 });
+    this.g0.reset({ seed: matchSeed >>> 0, rulesVersion });
+    this.g1.reset({ seed: (matchSeed + 1) >>> 0, rulesVersion });
     this.g0.setGarbageRngFactory(() => this.garbageFactory0.nextRng());
     this.g1.setGarbageRngFactory(() => this.garbageFactory1.nextRng());
     this.frame = 0;

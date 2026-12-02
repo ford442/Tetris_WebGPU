@@ -42,7 +42,7 @@ export const cheeseMode: GameMode = {
   },
 
   onBoardReady(game) {
-    game.injectCheeseRows(parseCheeseRowCount());
+    game.injectCheeseRows(game.cheeseRows);
   },
 
   onLineClear() {},

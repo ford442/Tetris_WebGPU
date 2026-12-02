@@ -1,6 +1,7 @@
 import type { GameModeId } from '../game/modes/types.js';
 import type { ReplayActionName } from './actions.js';
 import { actionNameToMask } from './actions.js';
+import { CURRENT_RULES_VERSION, type RulesVersion } from '../game/rulesVersion.js';
 import type { FrameInputSink } from './frameStepper.js';
 import {
   createReplayFile,
@@ -26,6 +27,8 @@ export class ReplayRecorder implements FrameInputSink {
   private recording = false;
   private seed = 0;
   private modeId: GameModeId = 'marathon';
+  private rulesVersion: RulesVersion = CURRENT_RULES_VERSION;
+  private cheeseRows: number | undefined;
   private frame = 0;
   private pendingMask = 0;
   private events: ReplayInputEvent[] = [];
@@ -38,9 +41,11 @@ export class ReplayRecorder implements FrameInputSink {
     return this.frame;
   }
 
-  start(seed: number, modeId: GameModeId): void {
+  start(seed: number, modeId: GameModeId, rulesVersion: RulesVersion = CURRENT_RULES_VERSION, cheeseRows?: number): void {
     this.seed = seed >>> 0;
     this.modeId = modeId;
+    this.rulesVersion = rulesVersion;
+    this.cheeseRows = cheeseRows;
     this.frame = 0;
     this.pendingMask = 0;
     this.events = [];
@@ -79,6 +84,8 @@ export class ReplayRecorder implements FrameInputSink {
         mode: this.modeId,
         tickMs: REPLAY_TICK_MS,
         frames,
+        rules: this.rulesVersion,
+        cheeseRows: this.cheeseRows,
       },
       this.events,
     );

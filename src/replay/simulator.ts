@@ -3,11 +3,13 @@ import type { GameModeId } from '../game/modes/types.js';
 import {
   decodeInputStream,
   inputEventsToFrames,
+  parseReplayFile,
   type ReplayFile,
   type ReplayInputEvent,
 } from './format.js';
 import { hashGameState } from './boardHash.js';
 import { FrameStepper, type AdvanceResult } from './frameStepper.js';
+import { CURRENT_RULES_VERSION, parseRulesVersion, type RulesVersion } from '../game/rulesVersion.js';
 
 const NO_MASKS: readonly number[] = [];
 
@@ -19,22 +21,22 @@ export class GameSimulator {
   readonly game: Game;
   readonly stepper: FrameStepper;
 
-  constructor(seed: number, modeId: GameModeId = 'marathon') {
+  constructor(seed: number, modeId: GameModeId = 'marathon', rulesVersion: RulesVersion = CURRENT_RULES_VERSION, cheeseRows?: number) {
     this.game = new Game();
     this.game.view = null;
     this.stepper = new FrameStepper(this.game);
-    this.reset(seed, modeId);
+    this.reset(seed, modeId, rulesVersion, cheeseRows);
   }
 
   get frame(): number {
     return this.stepper.frame;
   }
 
-  reset(seed: number, modeId: GameModeId = 'marathon'): void {
+  reset(seed: number, modeId: GameModeId = 'marathon', rulesVersion: RulesVersion = CURRENT_RULES_VERSION, cheeseRows?: number): void {
     if (this.game.modeId !== modeId) {
       this.game.setMode(modeId);
     }
-    this.game.reset({ seed });
+    this.game.reset({ seed, rulesVersion, cheeseRows });
     this.stepper.reset();
   }
 
@@ -82,15 +84,18 @@ export function runSimulation(
   events: ReplayInputEvent[],
   maxFrames?: number,
   modeId: GameModeId = 'marathon',
+  rulesVersion: RulesVersion = CURRENT_RULES_VERSION,
+  cheeseRows?: number,
 ): GameSimulator {
   let limit = maxFrames ?? 0;
   if (maxFrames === undefined) {
     for (const e of events) limit = Math.max(limit, e.frame + 1);
   }
-  return simulateFrames(new GameSimulator(seed, modeId), inputEventsToFrames(events), limit);
+  return simulateFrames(new GameSimulator(seed, modeId, rulesVersion, cheeseRows), inputEventsToFrames(events), limit);
 }
 
 export function runReplayFile(file: ReplayFile): GameSimulator {
-  const events = decodeInputStream(file.inputs);
-  return runSimulation(file.seed, events, file.frames || undefined, file.mode);
+  const parsed = parseReplayFile(file);
+  const events = decodeInputStream(parsed.inputs);
+  return runSimulation(parsed.seed, events, parsed.frames || undefined, parsed.mode, parseRulesVersion(parsed.rules), parsed.cheeseRows);
 }

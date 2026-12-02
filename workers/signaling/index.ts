@@ -3,6 +3,17 @@
  * Deploy: npx wrangler deploy (see README.md)
  */
 
+/** Validate MatchStart only; leave other relay message types forward-compatible. */
+export function validateMatchStartRelay(payload: string): void {
+  let bytes: string;
+  try { bytes = atob(payload); } catch { return; }
+  if (bytes.charCodeAt(0) !== 1) return;
+  if (bytes.length !== 18 && bytes.length !== 19) throw new Error('invalid MatchStart size');
+  if (bytes.length === 19 && bytes.charCodeAt(18) !== 1 && bytes.charCodeAt(18) !== 2) {
+    throw new Error('unsupported MatchStart rules');
+  }
+}
+
 const ROOM_TTL_MS = 30 * 60 * 1000;
 const CODE_LENGTH = 6;
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -150,6 +161,9 @@ export default {
         }
 
         if (msg.type === 'relay' && room) {
+          if (typeof msg.payload === 'string') {
+            validateMatchStartRelay(msg.payload);
+          }
           broadcast(room, { type: 'relay', from: peerId, payload: msg.payload }, peerId);
           return;
         }

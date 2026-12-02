@@ -97,7 +97,7 @@ describe('bot ↔ game parity: geometry and rules tables', () => {
     expect(compared).toBe(3600);
   });
 
-  it('rotation (incl. the kick-index quirk) and T-spin class match Game.rotatePiece', () => {
+  it('rotation and T-spin class match Game.rotatePiece', () => {
     const rng = createSeededRng(4242);
     let rotated = 0;
     let kicked = 0;

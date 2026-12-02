@@ -1,17 +1,16 @@
 /**
  * SRS rotation of the active piece (basic rotation, then wall kicks). Split out of game.ts.
- * Behaviour is verbatim, including the quirk that the kick loop advances `kickIndex` twice per
- * iteration (so every second kick offset is skipped) — changing that alters gameplay and the
- * T-Spin kick indices, so it is deliberately not touched in a refactor.
  */
 
 import type { Piece } from './pieces.js';
 import { rotatePieceBlocks, getWallKicks } from './rotation.js';
 import type { TSpinResult } from './tSpin.js';
+import { LEGACY_RULES_VERSION, type RulesVersion } from './rulesVersion.js';
 
 export interface RotateHost {
   activPiece: Piece;
   isTSpin: TSpinResult;
+  rulesVersion: RulesVersion;
   /** Scratch piece used to probe a rotation without mutating the active piece. */
   _tempPiece: Piece;
   _tempBlocks: number[][];
@@ -89,6 +88,6 @@ export function rotateActivePiece(host: RotateHost, rightTurn: boolean): void {
       finishRotation(host, kickIndex);
       return;
     }
-    kickIndex++; // (sic) see file header
+    if (host.rulesVersion === LEGACY_RULES_VERSION) kickIndex++;
   }
 }

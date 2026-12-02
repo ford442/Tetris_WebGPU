@@ -117,12 +117,7 @@ export function kickOffset(t: i32, from: i32, to: i32, k: i32, axis: i32): i32 {
 
 /**
  * Game-exact SRS rotation (src/game/rotateFlow.ts).
- * @returns -2 blocked, -1 plain rotation, otherwise the kick index (2 or 4) that succeeded.
- *
- * The game's kick loop bumps `kickIndex` twice per iteration (see the header of rotateFlow.ts), so only
- * kick tests 0, 2 and 4 are ever tried — and test 0 is [0,0], the plain rotation that just failed. The
- * bot must reproduce that or it plans rotations the game rejects. tests/bot-parity.test.ts fails the
- * moment either side changes.
+ * @returns -2 blocked, -1 plain rotation, otherwise the zero-based kick table index.
  */
 export function tryRotate(t: i32, rot: i32, nrot: i32, x: i32, y: i32): i32 {
   if (fits(t, nrot, x, y)) {
@@ -130,7 +125,7 @@ export function tryRotate(t: i32, rot: i32, nrot: i32, x: i32, y: i32): i32 {
     rotY = y;
     return -1;
   }
-  for (let k: i32 = 2; k < 5; k += 2) {
+  for (let k: i32 = 1; k < 5; k++) {
     const nx: i32 = x + kickOffset(t, rot, nrot, k, 0);
     const ny: i32 = y + kickOffset(t, rot, nrot, k, 1);
     if (fits(t, nrot, nx, ny)) {

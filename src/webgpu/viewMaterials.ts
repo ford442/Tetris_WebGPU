@@ -149,6 +149,11 @@ export function renderPiece(
   renderMaterialBlock(ctx, piece, currentTheme, blockSize, 1);
 }
 
+function pieceColor(theme: ThemeColors, value: number): number[] | undefined {
+  const color = theme[value] as number[] | undefined;
+  return color && color.length >= 3 ? color : undefined;
+}
+
 /** Draw hold / next preview with beveled blocks matching board material colors. */
 export function renderMaterialBlock(
   ctx: CanvasRenderingContext2D,
@@ -178,8 +183,8 @@ export function renderMaterialBlock(
   blocks.forEach((row: number[], y: number) => {
     row.forEach((value: number, x: number) => {
       if (value <= 0) return;
-      const color = currentTheme[value] as number[] | undefined;
-      if (!color || color.length < 3) return;
+      const color = pieceColor(currentTheme, value);
+      if (!color) return;
       const px = offsetX + x * bs;
       const py = offsetY + y * bs;
       const r = Math.floor(color[0] * 255);
@@ -219,30 +224,40 @@ export function renderNextQueue(
 
   if (!queue.length) return;
 
-  const slotH = h / queue.length;
+  const unitH = h / (queue.length + 0.4);
+  let slotTop = 0;
   for (let i = 0; i < queue.length; i++) {
+    const slotH = unitH * (i === 0 ? 1.4 : 1);
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, i * slotH, w, slotH);
+    ctx.rect(0, slotTop, w, slotH);
     ctx.clip();
     const piece = queue[i];
-    const rows = piece.blocks.length;
-    const cols = piece.blocks[0]?.length ?? 0;
-    const bs = Math.min(blockSize, Math.floor(Math.min(w / (cols + 1), slotH / (rows + 1))));
+    let minX = Infinity, minY = Infinity, maxX = -1, maxY = -1;
+    piece.blocks.forEach((row, y) => row.forEach((value, x) => {
+      if (value > 0) {
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y);
+        maxY = Math.max(maxY, y);
+      }
+    }));
+    if (maxX < 0) {
+      minX = minY = maxX = maxY = 0;
+    }
+    const cols = maxX - minX + 1;
+    const rows = maxY - minY + 1;
+    const bs = Math.max(0, Math.floor(Math.min(blockSize * (i === 0 ? 1 : 0.8), (w - 8) / cols, (slotH - 6) / rows)));
     const offsetX = (w - cols * bs) / 2;
-    const offsetY = i * slotH + (slotH - rows * bs) / 2;
-
-    const themeColors = Object.values(currentTheme).filter(
-      (v): v is number[] => Array.isArray(v) && v.length >= 3,
-    );
+    const offsetY = slotTop + (slotH - rows * bs) / 2;
 
     piece.blocks.forEach((row, y) => {
       row.forEach((value, x) => {
-        if (value <= 0) return;
-        const color = themeColors[value];
+        if (value <= 0 || bs < 3) return;
+        const color = pieceColor(currentTheme, value);
         if (!color) return;
-        const px = offsetX + x * bs;
-        const py = offsetY + y * bs;
+        const px = offsetX + (x - minX) * bs;
+        const py = offsetY + (y - minY) * bs;
         const r = Math.floor(color[0] * 255);
         const g = Math.floor(color[1] * 255);
         const b = Math.floor(color[2] * 255);
@@ -255,11 +270,12 @@ export function renderNextQueue(
     });
     ctx.restore();
 
+    slotTop += slotH;
     if (i < queue.length - 1) {
       ctx.strokeStyle = 'rgba(255,255,255,0.06)';
       ctx.beginPath();
-      ctx.moveTo(4, (i + 1) * slotH);
-      ctx.lineTo(w - 4, (i + 1) * slotH);
+      ctx.moveTo(4, slotTop);
+      ctx.lineTo(w - 4, slotTop);
       ctx.stroke();
     }
   }

@@ -61,6 +61,7 @@ export interface GameMode {
 
 /** Narrow hooks modes use during reset without importing Game. */
 export interface ModeGameHooks {
+  readonly cheeseRows: number;
   setFixedScoringLevel(level: number | null): void;
   resetElapsedMs(): void;
   injectCheeseRows(rowCount: number, rng?: () => number): void;
