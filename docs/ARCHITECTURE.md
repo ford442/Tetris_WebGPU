@@ -26,11 +26,21 @@ src/
 ├── game.ts                  # Core game engine (state, piece/lock flow, mode wiring)
 ├── controller.ts            # Lifecycle: DOM listeners, pause/resume, replay, per-frame glue
 ├── controller/              # Split out of controller.ts
-│   ├── keyboard.ts          # First-press / release handling, SOCD, input-buffer fallbacks
+│   ├── keyboard.ts          # First-press / release handling (host-side of an InputSink), input-buffer fallbacks
 │   ├── hardDropFlow.ts      # Press HARD_DROP through the FrameStepper → sound/view/a11y reactions
 │   ├── softDropFx.ts        # Soft-drop particle trail (typed access to the WebGPU particle system)
 │   ├── gameLoop.ts          # rAF loop: render on real dt, rules in fixed SIM_TICK_MS ticks
 │   └── hudBridge.ts         # DOM HUD / pause-menu updates
+├── input/                   # Devices → logical actions (see *Input layer*)
+│   ├── actions.ts / heldActions.ts   # `Action`, O(1) held-set keyed by physical control
+│   ├── inputSource.ts       # InputSource / InputSink / ActionEvent: the device ↔ controller seam
+│   ├── keyboardSource.ts / gamepadSource.ts / touchSource.ts  # the three sources
+│   ├── gamepadMap.ts / padAssigner.ts / gamepadDevices.ts     # standard mapping + deadzone, pad → player seats
+│   ├── bindings.ts / keyLabels.ts   # KeyboardEvent.code bindings, conflicts, layout-aware labels
+│   ├── handling.ts / dasArr.ts      # DAS / ARR / soft-drop factor / DAS cut delay and the repeat engine
+│   ├── controlSettings.ts / inputProfile.ts  # persisted slice of GameSettings + the live shared profile
+│   ├── menuIntents.ts / menuNav.ts  # gamepad navigation of the DOM menus
+│   └── inputDisplay.ts      # held / pressed overlay (pure model + thin view)
 ├── viewWebGPU.ts            # Main WebGPU view (canvas, render passes, themes)
 ├── sound.ts                 # Procedural audio (Web Audio API)
 ├── game/                    # Game logic modules
@@ -323,11 +333,46 @@ The go.1ink.us look is **data**, not shader constants:
 
 ### Data Flow
 ```
-Keyboard Input → Controller (DAS/ARR/SOCD) → FrameStepper.press(mask) ─┐ (recorded)
+Keyboard / Gamepad / Touch → InputSource → Controller (held set, DAS/ARR/SOCD) → FrameStepper.press(mask) ─┐ (recorded)
 rAF → accumulate dt → per SIM_TICK_MS: input phase → FrameStepper.advance()
     (gravity → Game.update lock delay + sync line clear → tickMode)
     → View.render() on the real dt → Event callbacks → Visual effects + Audio
 ```
+
+### Input layer
+
+- **One seam:** every device is an `InputSource` (`input/inputSource.ts`) that turns itself into the logical `Action`s the replay
+  stream records and reports `ActionEvent`s (`down` / `up` / one-shot `pulse`) to an `InputSink` (`Controller`, `VersusController`,
+  `OnlineVersusController`). Key codes, stick deadzones and "which pad is which player" end at that line; the sink applies actions
+  through `FrameStepper.press()` exactly as before.
+- **Held state** is `HeldActions`, keyed by the physical control (`kb:KeyA`, `gp0:stickLeft`), so an action stays held while any control
+  bound to it is (D-pad + stick, two keys) and `isHeld` is O(1). `DasArr` (`input/dasArr.ts`, one per board) reads it once per tick.
+- **Handling never reaches the rules.** DAS / ARR / soft-drop factor / DAS cut delay (`input/handling.ts`, presets, per-player) decide
+  *when the controller presses*; the recording is the presses. `src/replay/` must not import `src/input/` (ratchet in
+  `tests/input-handling-replay.test.ts`, which also records the same script under five handlings, replays each and replays them all
+  again under every other handling: one final board hash per recording). ARR 0 slides to the wall in one tick (several recorded
+  presses in one frame); the online lockstep ORs one mask per frame, so it asks `DasArr` for one move per tick.
+- **Gamepad:** `GamepadSource.poll()` samples `navigator.getGamepads()` once per sim tick (the controller calls every source's `poll()`
+  in `handleInput`) and diffs against the last sample. Standard mapping only, radial stick deadzone with hysteresis, one direction per
+  flick, stick-up maps to no action in play (menus only). Seats (`PadAssigner`): solo = every pad is player 1; Local 2P = a pad claims a
+  seat on its first press (remembered per `Gamepad.id`), a third pad is ignored, an unplugged pad frees its seat and pauses the match.
+  `releaseAll()` (pause / resume / new run) re-snapshots the pads, so a button still down from the menu press that resumed play is not
+  a fresh press. Rumble is `vibrationActuator.playEffect('dual-rumble')` on hard drops / line clears, off in Settings → Input.
+- **Rebinding:** `GameSettings.controls.bindings` is `KeyboardEvent.code` → action per player (≤ 4 keys per action; `Escape`, `Enter`,
+  `H`, `M` are the game's). `bindKey` refuses a key bound anywhere else unless asked to replace it; labels come from
+  `navigator.keyboard.getLayoutMap()` where it exists. Solo play listens to both players' keys, as it always did.
+  The pause-menu controls reference (`ui/controlsReference.ts`) and the HUD's player line are generated from the live bindings.
+- **Settings schema:** `GameSettings.version` is 2 (`SETTINGS_VERSION`); `migrateSettings` adds `controls` to a v1 blob and every other
+  field is kept. `InputProfile` is the one live copy; it is persisted through `SettingsUIHandle.setControls` (a graphics preset
+  change keeps `controls`).
+- **Menus:** `input/menuNav.ts` runs a rAF loop only while a pad is connected and only acts while no board is being played (and not on
+  the frame the game itself consumed the press): D-pad / stick = focus, left / right adjusts a slider / select / radio group, A clicks,
+  B backs out, Start resumes / starts / retries. It drives real focus and `click()`, so keyboard behaviour is untouched. The pause menu's
+  MODE / MENU button reveals the header's mode picker + START (the game is already running behind the start screen at load).
+- **Stats:** `RunStats.keyPresses` counts logical presses (auto-repeat excluded) → `keysPerPiece` on the end screen next to PPS and finesse faults.
+- **Tests:** `input-das-arr`, `input-bindings`, `input-gamepad`, `input-keyboard-source`, `input-settings`, `input-ui-models`,
+  `input-handling-replay`, and `tests/e2e/input.spec.ts` (fake pads through `navigator.getGamepads`: gamepad-only Marathon incl. menus /
+  top-out / retry, Local 2P with two pads, hot-plug, rebinding + sliders surviving a reload).
 
 ### Sim clock (one match = one frame sequence)
 - **One step:** `src/replay/frameStepper.ts` `FrameStepper` is the only rules step and holds the only
@@ -454,7 +499,7 @@ The audit looked for listeners attached to something created *repeatedly*:
 | Feature | Details |
 |---------|---------|
 | Rotation | SRS (Standard Rotation System) with wall kicks |
-| DAS | 100ms delay, 0ms repeat rate |
+| DAS / ARR | Defaults 100 ms / 0 ms (slide); configurable per player (presets, Settings → Input) |
 | Lock delay | Extended placement with up to 15 resets (coyote time) |
 | Input buffer | 50ms window for failed actions |
 | SOCD | Last-input-priority cleaning |
@@ -556,7 +601,7 @@ protocol or a static server at any prefix. `npm run preview` after a default bui
 4. **Coordinates are Y-down** (`y = 0` is the top). SRS kick tables in `game/rotation.ts` are already adapted; don't paste Y-up tables from the wiki.
 5. **Uniform layouts are derived from the WGSL, never written down twice.** `webgpu/uniformBlock.ts` (`UniformBlock`, via `webgpu-utils`) reflects the struct, validates the CPU field list against it in both directions at construction, and exposes typed views onto one `ArrayBuffer`: write by NAME (`frag.time[0] = t`), upload once per block per frame (`uploadFrameUniforms`), size the GPU buffer from `block.size`. No byte offsets, no per-field `writeBuffer`, no per-frame allocation. Keep structs boring: scalars in fours, `vec4f` for packed params, `array<vec4f, N>` (never `array<f32, N>` in a uniform), no nested structs, explicit `_pad*` to a 16-byte boundary. Add a member → add it to the block's field list; `tests/uniform-layout-dawn.test.ts` proves on a device that the shader reads what the CPU wrote. The post-process block still has its own packer, verified by the same test. C++ block uniforms are generated from `shared/authoredBlockUniforms.json`. `webgpu-utils` is pinned to the 1.x line on purpose: 2.x references `Float16Array` at import time and would break boot on Chrome < 135.
 6. **Canvas transparency:** the WebGPU canvas must use `alphaMode: 'premultiplied'` and the background pass must clear with alpha `0.0`, or the `<video>` portal disappears.
-7. **Movement/DAS/ARR runs in the animation-frame loop** (`controller.handleInput`, `input/dasArr.ts`), never in raw `keydown` handlers — it would lose auto-repeat and feel laggy.
+7. **Movement/DAS/ARR runs in the animation-frame loop** (`controller.handleInput`, `input/dasArr.ts`), never in raw `keydown` handlers — it would lose auto-repeat and feel laggy. Handling values come from `InputProfile`, never from `INPUT_CONFIG` (that is only the default).
 8. **GPU device lifecycle is centralised** in `webgpu/gpuContext.ts` (`acquireGpuContext`). Don't add ad-hoc `requestAdapter`/`requestDevice` calls; keep new pipeline setup inside `pushGpuErrorScopes`/`popGpuErrorScopes`. On an unexpected `device.lost` it shows a recovery overlay and re-runs `View.preRender()` once, then a permanent overlay plus a `tetris-webgpu-device-lost` window event.
 9. **Credentials come from the environment only** (`deploy.py` reads `DEPLOY_TOKEN`); never commit secrets. Verbose logging: `localStorage.setItem('tetris_debug', 'true')`.
 10. **Don't commit local/tool state or duplicates.** `.gitignore` covers `build/`, `.idea/`, `.playwright-mcp/`, `*.pid`, `diff.txt`, `*.orig`. `public/block.png` is authoring-only; `public/block-tile.webp` is shipped.
@@ -585,6 +630,7 @@ protocol or a static server at any prefix. `npm run preview` after a default bui
 - **WebGPU resource management** (`viewWebGPU.ts` + `webgpu/`): no wrapper engine — `GPUDevice`, buffers, bind groups and pipelines are managed by hand. The `View` constructor starts async init (`preRender`); the render loop guards `!this.device`, but calling view methods from the controller before init completes can crash if unguarded.
   Ownership: pass objects (`BoardPass`, `BloomSystem`, `BackdropCapture`, the chore runner, pass timers, capture) destroy their own resources; plain textures/buffers on the view die with their device. Device-loss recovery releases the pass objects, reuses the single `PerfOverlay`, skips frames until it finishes, and the device registry destroys the replaced device. `View.dispose()` (and the WebGL2 / C++ views' `dispose()`) tears everything down.
   No bind group, descriptor or typed array is created per frame on the steady-state path (bloom chain, frosted glass, luma scan, board pass all cache theirs and rebuild on resize); the one exception is the video background's `GPUExternalTexture` bind group, which WebGPU requires per frame.
+- **Input ownership:** never read `KeyboardEvent.code` / `Gamepad` outside an `InputSource`, and never import `src/input/` from `src/replay/` or the rules. A new device = a new `InputSource` that emits `ActionEvent`s.
 - **Input timing:** rules run on the fixed sim clock (see *Sim clock*); key state comes from DOM events and every mutation must go through `FrameStepper.press()` — a direct `game.movePieceLeft()` from the controller would not be recorded and breaks replay/lockstep parity.
 - **Shared WASM boards:** every `Game` on the same `wasmBoardId` shares one 200-byte collision buffer. Never interleave ticks of two board-0 `Game`s (tests run them one after the other).
 - **Rotation kicks:** legacy rules intentionally skip kick indices 1 and 3; current rules try all five in order. Never change either version in place: recorded replays depend on them.
@@ -636,6 +682,7 @@ Tests live in `tests/` (a few are co-located, e.g. `src/webgpu/materials.test.ts
 - `tests/e2e/cpu-opponent.spec.ts` — the production Worker + wasm under the `/tetris-webgpu/` base, CPU moves pieces on a live board, H overlay
 - `ts-escape-hatches.test.ts` — `as any` / `@ts-ignore` ratchet + the typecheck-surface wiring
 - `block-instances.test.ts` / `board-pass-dawn.test.ts` — instance records (vs the C++ layout and the old model matrices) and the board pass on a device: validation clean, draw calls constant (2) from empty to full, versus included
+- `input-*.test.ts` — see *Input layer* (DAS/ARR engine, bindings, gamepad + assignment + rumble, keyboard source, settings v2 migration, UI models, handling-independent replays)
 - `bloom-chain-cache-dawn.test.ts` / `particle-upload.test.ts` — bloom bind groups built once per input/resize; particle uploads batched per contiguous run
 - `canvas-sizing.test.ts` / `extreme-camera.test.ts` — the shared ResizeObserver policy (exact device pixels, DPR-only changes, removable listeners) and the cached debug-camera flag
 - `tests/e2e/lifecycle.spec.ts` — forcing device loss twice recovers each time with one perf overlay and one live device

@@ -2,9 +2,16 @@ import type Game from "./game.js";
 import type { IView } from "./view/IView.js";
 import type { TSpinResult } from "./game/tSpin.js";
 import type SoundManager from "./sound.js";
-import { TouchControls, type TouchAction, addTouchControlStyles } from "./input/touchControls.js";
-import { processDasArrInput, isActionPressed as checkActionPressed } from "./input/dasArr.js";
 import { processInputBuffer } from "./input/inputBuffer.js";
+import { DasArr } from "./input/dasArr.js";
+import { HeldActions } from "./input/heldActions.js";
+import { InputProfile } from "./input/inputProfile.js";
+import type { ActionEvent, InputObserver, InputSink, InputSource, SystemCommand } from "./input/inputSource.js";
+import { KeyboardSource } from "./input/keyboardSource.js";
+import { TouchSource } from "./input/touchSource.js";
+import { GamepadSource, type RumbleKind } from "./input/gamepadSource.js";
+import { PadAssigner } from "./input/padAssigner.js";
+import { loadGameSettings } from "./config/gameSettings.js";
 import {
   hidePauseMenu as hidePauseMenuDom,
   showPauseMenu as showPauseMenuDom,
@@ -15,14 +22,14 @@ import {
 } from "./controller/hudBridge.js";
 import { startGameLoop, stopGameLoop } from "./controller/gameLoop.js";
 import { showFatalRendererStoppedOverlay } from "./webgpu/fatalBootOverlay.js";
-import { applyKeyDownAction, releaseKey, type Action } from "./controller/keyboard.js";
+import { applyKeyDownAction, releaseInput, type Action } from "./controller/keyboard.js";
 import { runHardDrop } from "./controller/hardDropFlow.js";
 import { emitSoftDropTrail } from "./controller/softDropFx.js";
 import { type SubliminalReinforcement } from "./effects/subliminalReinforcement.js";
 import { INPUT_CONFIG } from "./config/gameConfig.js";
 import { ReplayRecorder, generateReplaySeed } from "./replay/recorder.js";
 import { actionNameToMask, type ReplayActionName } from "./replay/actions.js";
-import { FrameStepper } from "./replay/frameStepper.js";
+import { FrameStepper, gravityIntervalMs } from "./replay/frameStepper.js";
 import { GameClock } from "./game/systems/game-clock.js";
 import type { ReplayFile } from "./replay/format.js";
 import { HintOverlay } from "./bot/hint.js";
@@ -30,7 +37,7 @@ import { toggleExtremeCamera } from "./dev/extremeCamera.js";
 
 // Logical actions
 
-export default class Controller {
+export default class Controller implements InputSink {
   game: Game;
   view: IView;
   viewWebGPU: IView;
@@ -40,22 +47,19 @@ export default class Controller {
   gameLoopID: number | null;
   intervalID: number | null; // For gravity
 
-  // Key state (Physical)
-  keys: { [key: string]: boolean } = {};
-
-  // Timers for logical actions
-  actionTimers: Record<Action, number> = {
-    left: 0,
-    right: 0,
-    down: 0,
-    rotateCW: 0,
-    rotateCCW: 0,
-    hardDrop: 0,
-    hold: 0
-  };
-
-  // Track last horizontal direction for SOCD cleaning
-  lastDirection: 'left' | 'right' | null = null;
+  /** Which logical actions are held right now, whichever device holds them. */
+  readonly held = new HeldActions();
+  /** Auto-repeat (DAS / ARR / soft drop / SOCD) state, driven by the profile's handling. */
+  readonly dasArr = new DasArr();
+  /** Live bindings + handling + gamepad options (shared with the settings UI). */
+  readonly profile: InputProfile;
+  /** Keyboard, touch and gamepad: each turns its device into the logical actions below. */
+  private readonly inputSources: InputSource[];
+  private readonly gamepad: GamepadSource;
+  /** The input display (if shown) watching accepted presses. */
+  inputObserver: InputObserver | null = null;
+  /** `runStats.piecesPlaced` at the last tick: a change means a piece locked (DAS cut delay). */
+  private lastPlacedForCut = 0;
 
   private boundBlurOrHidden!: () => void;
   private boundVisibilityChange!: () => void;
@@ -78,31 +82,6 @@ export default class Controller {
   readonly MOVE_BUFFER_WINDOW: number = INPUT_CONFIG.MOVE_BUFFER_WINDOW; // ms - Tighter, snappier movement
   readonly JUMP_BUFFER_WINDOW: number = INPUT_CONFIG.ROTATE_BUFFER_WINDOW; // ms - Strict buffer for jump-like actions to prevent double-rotation
 
-  // Mapping from physical key codes to logical actions
-  keyMap: { [key: string]: Action } = {
-    // Standard Arrows
-    'ArrowLeft': 'left',
-    'ArrowRight': 'right',
-    'ArrowDown': 'down',
-    'ArrowUp': 'hardDrop',
-    'Space': 'hardDrop',
-    'KeyC': 'hold',
-    'ShiftLeft': 'hold',
-    'ShiftRight': 'hold',
-    'KeyX': 'rotateCW',
-    'KeyZ': 'rotateCCW',
-
-    // WASD + KL
-    'KeyA': 'left',
-    'KeyD': 'right',
-    'KeyS': 'down',
-    'KeyW': 'hardDrop',
-    'KeyQ': 'rotateCCW',
-    'KeyE': 'rotateCW',
-    'KeyK': 'rotateCCW',
-    'KeyL': 'rotateCW'
-  };
-
   lastTime: number = 0;
   lastLevel: number = 1;
   /** Pause-aware gameplay time; shared with whatever else needs cooldowns that pausing must not shorten. */
@@ -122,8 +101,16 @@ export default class Controller {
   lastReplayFile: ReplayFile | null = null;
   onReplayFinished: ((file: ReplayFile) => void) | null = null;
 
-  constructor(game: Game, view: IView, viewWebGPU: IView, soundManager: SoundManager, clock: GameClock = new GameClock()) {
+  constructor(
+    game: Game,
+    view: IView,
+    viewWebGPU: IView,
+    soundManager: SoundManager,
+    clock: GameClock = new GameClock(),
+    profile: InputProfile = new InputProfile(loadGameSettings().controls),
+  ) {
     this.clock = clock;
+    this.profile = profile;
     this.game = game;
     this.view = view;
     this.viewWebGPU = viewWebGPU;
@@ -136,8 +123,20 @@ export default class Controller {
     this.intervalID = null;
 
     const { signal } = this.lifetime;
+    // Pause / hint / dev keys are the game's own, not bindings.
     document.addEventListener("keydown", this.handleKeyDown.bind(this), { signal });
-    document.addEventListener("keyup", this.handleKeyUp.bind(this), { signal });
+
+    // Solo play listens to every player's keys (the arrows and WASD schemes both work) and to any pad.
+    const assigner = new PadAssigner(() => 1, () => undefined);
+    this.gamepad = new GamepadSource(profile, assigner);
+    this.inputSources = [
+      new KeyboardSource(profile, { preventDefault: () => this.isPlaying && !this.isPaused }),
+      this.gamepad,
+      new TouchSource(profile, () => {
+        void this.soundManager.unlockAudio();
+      }),
+    ];
+    for (const source of this.inputSources) source.attach(this);
 
     // Auto-pause on tab blur or visibility change
     this.boundBlurOrHidden = () => {
@@ -152,16 +151,6 @@ export default class Controller {
       }
     };
     document.addEventListener("visibilitychange", this.boundVisibilityChange, { signal });
-
-    // Initialize touch controls
-    addTouchControlStyles();
-    new TouchControls(
-      this.handleTouchAction.bind(this),
-      {},
-      () => {
-        void this.soundManager.unlockAudio();
-      },
-    );
 
     this.play();
   }
@@ -189,6 +178,7 @@ export default class Controller {
     pieceCol: number,
   ): void {
     if (result.linesCleared.length > 0) {
+      this.rumble('lineClear', result.linesCleared.length);
       const scoreEvent = this.game.scoreEvent;
       const combo = scoreEvent?.combo ?? 0;
       const b2b = scoreEvent?.backToBack ?? false;
@@ -203,40 +193,45 @@ export default class Controller {
     }
   }
 
-  private handleTouchAction(action: TouchAction): void {
-    if (!this.isPlaying || this.isPaused) {
-      if (action === 'pause') {
-        this.togglePause();
+  /** InputSink: a device pressed or released a logical action. */
+  onAction(event: ActionEvent): void {
+    if (event.phase === 'pulse') {
+      // Touch: a one-shot press (its own layer repeats); same path replay hooks use.
+      if (this.isPlaying && !this.isPaused) {
+        this.game.runStats.recordKeyPress();
+        this.inputObserver?.observe(event);
       }
+      this.executeAction(event.action);
       return;
     }
-
-    switch (action) {
-      case 'left':
-        this.executeAction('left');
-        break;
-      case 'right':
-        this.executeAction('right');
-        break;
-      case 'down':
-        this.executeAction('down');
-        break;
-      case 'rotateCW':
-        this.executeAction('rotateCW');
-        break;
-      case 'rotateCCW':
-        this.executeAction('rotateCCW');
-        break;
-      case 'hardDrop':
-        this.executeAction('hardDrop');
-        break;
-      case 'hold':
-        this.executeAction('hold');
-        break;
-      case 'pause':
-        this.togglePause();
-        break;
+    if (event.phase === 'up') {
+      this.inputObserver?.observe(event);
+      releaseInput(this, event.token);
+      return;
     }
+    if (!this.isPlaying || this.isPaused) return;
+    if (!this.held.hold(event.token, event.action)) return;
+    this.game.runStats.recordKeyPress();
+    this.inputObserver?.observe(event);
+    applyKeyDownAction(this, event.action);
+  }
+
+  /** InputSink: a device asked for something that is not a board action. */
+  onCommand(command: SystemCommand): void {
+    if (command === 'pause') this.togglePause();
+  }
+
+  /** Vibrate the pad (if any) after a game event. Safe to call with no pad. */
+  rumble(kind: RumbleKind, lines = 0): void {
+    this.gamepad.rumble(0, kind, lines);
+  }
+
+  /** Forget every held control and repeat charge (pause, resume, a new run). */
+  private releaseAllInputs(): void {
+    for (const source of this.inputSources) source.releaseAll();
+    this.held.clear();
+    this.dasArr.reset();
+    this.inputObserver?.clear();
   }
 
   play(): void {
@@ -257,9 +252,8 @@ export default class Controller {
     this.simAccumMs = 0;
 
     // Reset input timers to prevent jumps (gravity is rules state: it lives in the stepper)
-    this.actionTimers.left = 0;
-    this.actionTimers.right = 0;
-    this.actionTimers.down = 0;
+    this.releaseAllInputs();
+    this.lastPlacedForCut = this.game.runStats.piecesPlaced;
 
     // Resume music if it was paused
     if (this.soundManager.musicManager.isMusicPaused()) {
@@ -279,11 +273,8 @@ export default class Controller {
     this.isPaused = true;
     this.isPlaying = false;
 
-    // Clear physical keys and action timers so DAS doesn't keep running after alt-tab
-    this.keys = {};
-    for (const action in this.actionTimers) {
-      this.actionTimers[action as Action] = 0;
-    }
+    // Clear held controls and charges so DAS doesn't keep running after alt-tab
+    this.releaseAllInputs();
 
     stopGameLoop(this);
 
@@ -306,9 +297,7 @@ export default class Controller {
     this.simAccumMs = 0;
 
     // Reset input timers to prevent jumps. Gravity is not reset: a pause must not change the match.
-    this.actionTimers.left = 0;
-    this.actionTimers.right = 0;
-    this.actionTimers.down = 0;
+    this.releaseAllInputs();
 
     // Resume music
     this.soundManager.musicManager.resume();
@@ -350,6 +339,7 @@ export default class Controller {
   /** Detach every document/window listener this controller registered (it used to leave keydown/keyup). */
   destroy(): void {
     this.lifetime.abort();
+    for (const source of this.inputSources) source.detach();
   }
 
   updateView(): void {
@@ -374,10 +364,7 @@ export default class Controller {
   reset(): void {
     this.beginReplaySession();
 
-    // Reset timers
-    this.actionTimers.left = 0;
-    this.actionTimers.right = 0;
-    this.actionTimers.down = 0;
+    this.releaseAllInputs();
 
     this.isPaused = false;
     this.hidePauseMenu();
@@ -413,17 +400,17 @@ export default class Controller {
       case 'left':
         this.press('left');
         this.playMoveSound('left');
-        this.actionTimers.left = 0;
+        this.dasArr.press('left');
         break;
       case 'right':
         this.press('right');
         this.playMoveSound('right');
-        this.actionTimers.right = 0;
+        this.dasArr.press('right');
         break;
       case 'down':
         this.press('down');
         this.playMoveSound('down');
-        this.actionTimers.down = 0;
+        this.dasArr.press('down');
         break;
       case 'rotateCW':
         this.press('rotateCW');
@@ -460,6 +447,7 @@ export default class Controller {
     }
 
     if (!this.isPlaying || this.isPaused) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
 
     // Dev/QA: extreme camera for edge-case transparency verification. Plain 'M' only: Shift+M
     // belongs to the material inspector (src/dev/materialDebugHotkey.ts).
@@ -474,18 +462,6 @@ export default class Controller {
       return;
     }
 
-    // Map key to action
-    const action = this.keyMap[code];
-    if (!action) return;
-
-    this.keys[code] = true;
-
-    // Handle initial press actions
-    applyKeyDownAction(this, action);
-  }
-
-  handleKeyUp(event: KeyboardEvent): void {
-    releaseKey(this, event.code);
   }
 
   performHardDrop(): void {
@@ -562,35 +538,50 @@ export default class Controller {
     this.onReplayFinished?.(this.lastReplayFile);
   }
 
-  isActionPressed(action: Action): boolean {
-    return checkActionPressed(action, this.keys, this.keyMap);
-  }
-
   handleInput(dt: number): void {
     this.hint.update(this.game);
-    processDasArrInput({
-      keys: this.keys,
-      keyMap: this.keyMap,
-      actionTimers: this.actionTimers,
-      lastDirection: this.lastDirection,
-      moveLeft: () => {
-        this.press('left');
-        this.playMoveSound('left');
-        this.viewWebGPU.onMove?.(this.game.activPiece.x, this.game.activPiece.y);
+    // The one gamepad sample of this tick (keyboard and touch are event driven).
+    for (const source of this.inputSources) source.poll();
+
+    const handling = this.profile.handling(0);
+    const placed = this.game.runStats.piecesPlaced;
+    if (placed !== this.lastPlacedForCut) {
+      this.lastPlacedForCut = placed;
+      if (handling.dasCutDelay > 0) this.dasArr.cut(handling.dasCutDelay);
+    }
+
+    this.dasArr.update(
+      dt,
+      this.held,
+      handling,
+      {
+        left: () => {
+          const x = this.game.activPiece.x;
+          this.press('left');
+          if (this.game.activPiece.x === x) return false;
+          this.playMoveSound('left');
+          this.viewWebGPU.onMove?.(this.game.activPiece.x, this.game.activPiece.y);
+          return true;
+        },
+        right: () => {
+          const x = this.game.activPiece.x;
+          this.press('right');
+          if (this.game.activPiece.x === x) return false;
+          this.playMoveSound('right');
+          this.viewWebGPU.onMove?.(this.game.activPiece.x, this.game.activPiece.y);
+          return true;
+        },
+        down: () => {
+          const prevY = this.game.activPiece.y;
+          this.press('down');
+          const moved = prevY !== this.game.activPiece.y;
+          // Replace heavy onMove flash spam with continuous soft drop pressure
+          this.viewWebGPU.visualEffects?.triggerSoftDropPressure?.(0.1);
+          if (moved) emitSoftDropTrail(this.game, this.viewWebGPU);
+          return moved;
+        },
       },
-      moveRight: () => {
-        this.press('right');
-        this.playMoveSound('right');
-        this.viewWebGPU.onMove?.(this.game.activPiece.x, this.game.activPiece.y);
-      },
-      moveDown: () => {
-        const prevY = this.game.activPiece.y;
-        this.press('down');
-        // Replace heavy onMove flash spam with continuous soft drop pressure
-        this.viewWebGPU.visualEffects?.triggerSoftDropPressure?.(0.1);
-        emitSoftDropTrail(this.game, this.viewWebGPU);
-        return prevY !== this.game.activPiece.y;
-      },
-    }, dt);
+      gravityIntervalMs(this.game.getEffectiveLevel()),
+    );
   }
 }
