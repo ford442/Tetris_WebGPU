@@ -80,6 +80,7 @@ function toStoredEntry(entry: HighScoreEntry): StoredHighScoreEntry {
     s: entry.score,
     l: entry.lines,
     v: entry.level,
+    // eslint-disable-next-line no-restricted-properties -- persisted wall-clock date for an entry with none, not gameplay time
     d: Number.isFinite(parsed) ? parsed : Date.now(),
   };
 }

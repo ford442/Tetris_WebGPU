@@ -9,6 +9,8 @@
  * - Performance optimized (max 50 jellyfish)
  */
 
+import { frameDecay, frameScale } from '../utils/frameRate.js';
+
 export interface JellyfishParticle {
     position: Float32Array;  // x, y, z
     velocity: Float32Array;  // vx, vy, vz
@@ -132,6 +134,8 @@ export class JellyfishParticleSystem {
      */
     update(dt: number, time: number): void {
         this.spawnTimer += dt;
+        // The constants below were tuned per 60 Hz frame; scale them so a 144 Hz display plays the same curves.
+        const frames = frameScale(dt);
         
         // Spawn new jellyfish periodically
         if (this.spawnTimer >= this.spawnInterval) {
@@ -140,12 +144,12 @@ export class JellyfishParticleSystem {
         }
         
         // Decay pulse intensity
-        this.pulseIntensity *= 0.95;
+        this.pulseIntensity *= frameDecay(0.95, dt);
         if (this.pulseIntensity < 0.01) this.pulseIntensity = 0;
         
         // Decay scatter
         if (this.scatterActive) {
-            this.scatterForce *= 0.9;
+            this.scatterForce *= frameDecay(0.9, dt);
             if (this.scatterForce < 0.1) {
                 this.scatterActive = false;
                 this.scatterForce = 0;
@@ -160,13 +164,13 @@ export class JellyfishParticleSystem {
             const driftX = Math.sin(time * 0.5 + j.driftOffset) * 0.02;
             const driftZ = Math.cos(time * 0.3 + j.driftOffset) * 0.01;
             
-            j.velocity[0]! += driftX;
-            j.velocity[2]! += driftZ;
+            j.velocity[0]! += driftX * frames;
+            j.velocity[2]! += driftZ * frames;
             
             // Scatter force from clears
             if (this.scatterActive) {
-                j.velocity[1]! += this.scatterForce * 0.1; // Push up
-                j.velocity[0]! += (Math.random() - 0.5) * this.scatterForce * 0.05;
+                j.velocity[1]! += this.scatterForce * 0.1 * frames; // Push up
+                j.velocity[0]! += (Math.random() - 0.5) * this.scatterForce * 0.05 * frames;
             }
             
             // Apply velocity
@@ -175,8 +179,9 @@ export class JellyfishParticleSystem {
             j.position[2]! += j.velocity[2]! * dt;
             
             // Dampen horizontal velocity
-            j.velocity[0]! *= 0.98;
-            j.velocity[2]! *= 0.98;
+            const damping = frameDecay(0.98, dt);
+            j.velocity[0]! *= damping;
+            j.velocity[2]! *= damping;
             
             // Update pulse phase for tentacle animation
             j.pulsePhase += dt * (2.0 + this.pulseIntensity * 4.0);

@@ -8,6 +8,7 @@ import {
 } from '../replay/frameStepper.js';
 import type { TSpinResult } from '../game/tSpin.js';
 import type { SubliminalReinforcement } from '../effects/subliminalReinforcement.js';
+import type { GameClock } from '../game/systems/game-clock.js';
 import type SoundManager from '../sound.js';
 import { announceGameOver, announceLevelUp, announceLineClear } from '../a11y/announcer.js';
 import {
@@ -29,7 +30,8 @@ export interface ControllerLoopHost {
   subliminal: SubliminalReinforcement | null;
   lastTime: number;
   lastLevel: number;
-  playTimeMs: number;
+  /** Pause-aware gameplay time: advanced here, one `SIM_TICK_MS` per rules tick, never by the wall clock. */
+  clock: GameClock;
   /** Real time (ms) not yet consumed by SIM_TICK_MS rules ticks. */
   simAccumMs: number;
   hitStopFrames: number;
@@ -209,8 +211,8 @@ function presentAdvance(
  * of this run is this run. Returns false to stop draining ticks this frame.
  */
 function runLiveTick(host: ControllerLoopHost, time: number, reducedMotion: boolean): boolean {
-  host.playTimeMs += SIM_TICK_MS;
-  host.subliminal?.checkBackgroundReinforcement(host.playTimeMs);
+  host.clock.advance(SIM_TICK_MS);
+  host.subliminal?.checkBackgroundReinforcement();
 
   host.processBufferedAction(time);
   host.handleInput(SIM_TICK_MS);

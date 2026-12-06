@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import Game from '../src/game.js';
+import { GameClock } from '../src/game/systems/game-clock.js';
 import { runControllerFrame, type ControllerLoopHost } from '../src/controller/gameLoop.js';
 import { REPLAY_ACTION } from '../src/replay/actions.js';
 import { hashGameState, hashPlayfield } from '../src/replay/boardHash.js';
@@ -117,7 +118,7 @@ function runLive(script: ScriptedPress[], frames: number) {
     subliminal: null,
     lastTime: 0,
     lastLevel: game.level,
-    playTimeMs: 0,
+    clock: new GameClock(),
     simAccumMs: 0,
     hitStopFrames: 0,
     presentationFailures: 0,

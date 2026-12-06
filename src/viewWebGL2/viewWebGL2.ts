@@ -32,6 +32,13 @@ import { renderLogger } from '../utils/logger.js';
 import { resolveBackingSize } from '../webgpu/renderResolution.js';
 import { loadGameSettings } from '../config/gameSettings.js';
 import { grantedDesynchronized, webgl2ContextAttributes } from './contextAttributes.js';
+import { watchContextLoss } from './contextLoss.js';
+import { removeDeviceLostOverlay, showDeviceLostOverlay } from '../view/lostOverlay.js';
+import {
+  RENDER_CONTEXT_LOST_EVENT,
+  RENDER_CONTEXT_RESTORED_EVENT,
+  dispatchRenderContextEvent,
+} from '../view/renderContext.js';
 import type { TSpinResult } from '../game/tSpin.js';
 
 const glMatrix = Matrix;
@@ -42,6 +49,13 @@ const noopParticleSystem = {
   emitLineClearShards: () => {},
   maxParticles: 0,
 };
+
+interface GlResources {
+  blockRenderer: GLBlockRenderer;
+  /** Null when bloom couldn't be set up (blocks still render, just without glow). */
+  bloom: GLBloom | null;
+  authoredLoaded: boolean;
+}
 
 export default class ViewWebGL2 implements IView, ViewEventHost {
   readonly rendererName = 'webgl2' as const;
@@ -86,6 +100,11 @@ export default class ViewWebGL2 implements IView, ViewEventHost {
   private sizer: CanvasSizer | null = null;
   private disposed = false;
   private ready = false;
+  /** Listeners (context loss) live exactly as long as the view; aborted first thing in dispose(). */
+  private readonly lifetime = new AbortController();
+  private contextLost = false;
+  /** Bumped on every loss, so a rebuild that a later loss overtook knows to throw its result away. */
+  private contextEpoch = 0;
   private startTime = performance.now();
 
   private visualX = 0;
@@ -137,6 +156,11 @@ export default class ViewWebGL2 implements IView, ViewEventHost {
     this.sizer = new CanvasSizer(this.canvasWebGPU, (size) => this.resize(size));
   }
 
+  /** True from `webglcontextlost` until the rebuild after `webglcontextrestored` has finished. */
+  get renderContextLost(): boolean {
+    return this.contextLost;
+  }
+
   /**
    * Tear the view down: stop observing the canvas, free the GL objects (losing the context frees
    * everything the block renderer allocated too) and remove the canvas. Idempotent.
@@ -145,8 +169,12 @@ export default class ViewWebGL2 implements IView, ViewEventHost {
     if (this.disposed) return;
     this.disposed = true;
     this.ready = false;
+    // First: the deliberate loseContext() below must not look like a real loss (overlay, pause).
+    this.lifetime.abort();
+    if (this.contextLost) removeDeviceLostOverlay();
     this.sizer?.dispose();
     this.sizer = null;
+    this.reactiveVideoBackground?.dispose();
     this.bloom?.dispose();
     this.bloom = null;
     this.gl?.getExtension('WEBGL_lose_context')?.loseContext();
@@ -178,19 +206,72 @@ export default class ViewWebGL2 implements IView, ViewEventHost {
       `WebGL2 context: powerPreference=${attributes.powerPreference}, ` +
         `desynchronized=${grantedDesynchronized(gl)}, antialias=${gl.getContextAttributes()?.antialias}`,
     );
-    this.blockRenderer = new GLBlockRenderer(gl);
-    this.authoredBlockTextureLoaded = await this.blockRenderer.init(import.meta.url);
+    // Before the first await: a loss during the (asynchronous) texture load must still be seen.
+    watchContextLoss(
+      this.canvasWebGPU,
+      { onLost: () => this.handleContextLost(), onRestored: () => void this.handleContextRestored() },
+      this.lifetime.signal,
+    );
+    this.adoptGlResources(await this.createGlResources(gl));
+    this.updateProjection();
+    // A loss while loading leaves `ready` false: the restore handler rebuilds and flips it.
+    this.ready = !this.contextLost;
+    renderLogger.info('WebGL2 fallback renderer initialized');
+  }
+
+  /** Everything built from the GL context: all of it is invalid after a context loss. */
+  private async createGlResources(gl: WebGL2RenderingContext): Promise<GlResources> {
+    const blockRenderer = new GLBlockRenderer(gl);
+    const authoredLoaded = await blockRenderer.init(import.meta.url);
+    let bloom: GLBloom | null = null;
     try {
-      const bloom = new GLBloom(gl);
-      bloom.init();
-      this.bloom = bloom;
+      const candidate = new GLBloom(gl);
+      candidate.init();
+      bloom = candidate;
     } catch (err) {
-      this.bloom = null;
       renderLogger.warn('[WebGL2] bloom unavailable; rendering without it:', err);
     }
-    this.updateProjection();
-    this.ready = true;
-    renderLogger.info('WebGL2 fallback renderer initialized');
+    return { blockRenderer, bloom, authoredLoaded };
+  }
+
+  /** Replaces the resources without deleting the old ones: after a loss their handles are already gone. */
+  private adoptGlResources(resources: GlResources): void {
+    this.blockRenderer = resources.blockRenderer;
+    this.bloom = resources.bloom;
+    this.authoredBlockTextureLoaded = resources.authoredLoaded;
+  }
+
+  private handleContextLost(): void {
+    if (this.disposed) return;
+    this.contextLost = true;
+    this.ready = false;
+    this.contextEpoch++;
+    renderLogger.warn('[WebGL2] context lost; waiting for the browser to restore it');
+    showDeviceLostOverlay(this.element, 'Graphics context lost — waiting for the browser to restore it…');
+    dispatchRenderContextEvent(RENDER_CONTEXT_LOST_EVENT);
+  }
+
+  private async handleContextRestored(): Promise<void> {
+    if (this.disposed || !this.contextLost) return;
+    const epoch = this.contextEpoch;
+    showDeviceLostOverlay(this.element, 'Restoring graphics…');
+    try {
+      const resources = await this.createGlResources(this.gl);
+      // Lost again (or disposed) while rebuilding: that event owns the state now, and these
+      // resources belong to a context that is gone.
+      if (this.disposed || epoch !== this.contextEpoch) return;
+      this.adoptGlResources(resources);
+      this.updateProjection();
+      this.contextLost = false;
+      this.ready = true;
+      removeDeviceLostOverlay();
+      renderLogger.info('[WebGL2] context restored; renderer rebuilt');
+      dispatchRenderContextEvent(RENDER_CONTEXT_RESTORED_EVENT);
+    } catch (err) {
+      if (this.disposed || epoch !== this.contextEpoch) return;
+      renderLogger.error('[WebGL2] could not rebuild after context restore:', err);
+      showDeviceLostOverlay(this.element, 'Graphics could not be restored — reload the page to continue.');
+    }
   }
 
   resize(size: CanvasSize | undefined = this.sizer?.current()): void {

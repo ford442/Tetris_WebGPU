@@ -196,6 +196,7 @@ export default class EmscriptenView implements IView, ViewEventHost {
   dispose(): void {
     this.sizer?.dispose();
     this.sizer = null;
+    this.reactiveVideoBackground?.dispose();
     this.canvasWebGPU.remove();
     this.rendererBadge?.remove();
   }

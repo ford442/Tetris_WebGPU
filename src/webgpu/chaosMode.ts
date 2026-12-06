@@ -52,8 +52,16 @@ export class ChaosModeController {
     colorShift: 1.5       // Cyan/magenta deep sea colors
   };
 
+  /** The `C` hotkey lives exactly as long as this controller; see {@link dispose}. */
+  private readonly lifetime = new AbortController();
+
   constructor() {
     this.setupKeyListener();
+  }
+
+  /** Remove the hotkey (called by the owning view's `dispose()`). Idempotent. */
+  dispose(): void {
+    this.lifetime.abort();
   }
 
   // NEW: Set underwater mode
@@ -75,7 +83,7 @@ export class ChaosModeController {
         }
         this.toggle();
       }
-    });
+    }, { signal: this.lifetime.signal });
   }
 
   toggle(): boolean {

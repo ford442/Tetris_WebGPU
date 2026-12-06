@@ -19,9 +19,17 @@ export class LineClearAnimator {
   private static readonly FLASH_DURATION = 300; // ms
   private static readonly SEQUENCE_DELAY = 100; // ms between lines
 
+  /**
+   * Animation time (ms): the sum of the render `dt`s given to {@link update}, not a wall clock. The
+   * render loop does not run while the game is paused, so a pause freezes an effect mid-flash instead
+   * of letting it "finish" behind the pause menu, and a 144 Hz display plays it at the same speed.
+   */
+  private timeMs = 0;
+  private completions: Array<{ atMs: number; onComplete: () => void }> = [];
+
   triggerLineClear(rows: number[], onComplete?: () => void, rowColorSnapshots?: number[][]): void {
-    const now = performance.now();
-    
+    const now = this.timeMs;
+
     rows.forEach((row, index) => {
       const effect: LineClearEffect = {
         row,
@@ -39,19 +47,21 @@ export class LineClearAnimator {
     // Call completion callback after all animations
     if (onComplete) {
       const totalDuration = rows.length * LineClearAnimator.SEQUENCE_DELAY + LineClearAnimator.FLASH_DURATION;
-      setTimeout(onComplete, totalDuration);
+      this.completions.push({ atMs: now + totalDuration, onComplete });
     }
   }
 
-  update(_dt: number): void {
-    const now = performance.now();
-    
+  /** Advance by one rendered frame. `dtSeconds` is the (clamped) frame time from the render loop. */
+  update(dtSeconds: number): void {
+    if (Number.isFinite(dtSeconds) && dtSeconds > 0) this.timeMs += dtSeconds * 1000;
+    const now = this.timeMs;
+
     this.activeEffects.forEach(effect => {
       if (now < effect.startTime) {
         effect.progress = 0;
         return;
       }
-      
+
       const elapsed = now - effect.startTime;
       effect.progress = Math.min(elapsed / effect.duration, 1);
       effect.isComplete = effect.progress >= 1;
@@ -59,6 +69,12 @@ export class LineClearAnimator {
 
     // Remove completed effects
     this.activeEffects = this.activeEffects.filter(e => !e.isComplete);
+
+    const due = this.completions.filter(c => c.atMs <= now);
+    if (due.length > 0) {
+      this.completions = this.completions.filter(c => c.atMs > now);
+      for (const c of due) c.onComplete();
+    }
   }
 
   getActiveEffects(): LineClearEffect[] {
@@ -71,6 +87,7 @@ export class LineClearAnimator {
 
   clear(): void {
     this.activeEffects = [];
+    this.completions = [];
   }
 
   /**

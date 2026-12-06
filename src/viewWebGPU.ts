@@ -474,6 +474,8 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     this.disposed = true;
     this.sizer?.dispose();
     this.sizer = null;
+    this.reactiveVideoBackground?.dispose();
+    this.chaosMode?.dispose();
     disposeViewGpu(this);
     this.perfOverlay?.destroy();
     this.perfOverlay = null;

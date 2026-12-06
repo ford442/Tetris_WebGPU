@@ -276,7 +276,7 @@ export default class OnlineVersusController {
   }
 
   resume(): void {
-    if (!this.isPaused) return;
+    if (!this.isPaused || this.view.renderContextLost) return;
     void this.soundManager.unlockAudio();
     this.isPaused = false;
     this.lastTime = performance.now();

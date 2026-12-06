@@ -13,6 +13,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import Game from '../src/game.js';
+import { GameClock } from '../src/game/systems/game-clock.js';
 import {
   MAX_CONSECUTIVE_PRESENTATION_FAILURES,
   runControllerFrame,
@@ -46,7 +47,7 @@ function makeHost(render: (dtSeconds: number) => void) {
     subliminal: null,
     lastTime: 0,
     lastLevel: 1,
-    playTimeMs: 0,
+    clock: new GameClock(),
     simAccumMs: 0,
     hitStopFrames: 0,
     presentationFailures: 0,

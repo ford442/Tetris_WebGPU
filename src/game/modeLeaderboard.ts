@@ -99,6 +99,7 @@ export class ModeLeaderboard {
       m: e.metric,
       l: e.lines,
       lv: e.level,
+      // eslint-disable-next-line no-restricted-properties -- persisted wall-clock date for an entry with none, not gameplay time
       d: Date.parse(e.date) || Date.now(),
     }));
     return JSON.stringify(compact);
