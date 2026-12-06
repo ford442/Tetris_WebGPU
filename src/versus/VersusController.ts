@@ -159,7 +159,7 @@ export default class VersusController {
   }
 
   play(): void {
-    if (this.isPlaying && !this.isPaused) return;
+    if ((this.isPlaying && !this.isPaused) || this.view.renderContextLost) return;
     void this.soundManager.unlockAudio();
     this.enableSplitScreen();
     this.isPlaying = true;
@@ -197,7 +197,7 @@ export default class VersusController {
   }
 
   resume(): void {
-    if (!this.isPaused) return;
+    if (!this.isPaused || this.view.renderContextLost) return;
     void this.soundManager.unlockAudio();
     this.isPaused = false;
     this.isPlaying = true;

@@ -44,6 +44,7 @@ src/
 │   ├── collisionQuery.ts    # hasCollision / ghostY with the WASM fast path
 │   ├── stateSnapshot.ts     # Fills the reused GameState cache for getState()
 │   ├── leaderboardSave.ts   # Persist a finished run
+│   ├── systems/game-clock.ts # GameClock: pause-aware gameplay time for cooldowns (see Pause-aware time)
 │   └── gameState.ts         # GameState type + createGameStateCache()
 ├── wasm/
 │   └── WasmCore.ts          # WASM loader and collision API wrapper
@@ -68,11 +69,13 @@ src/
 │   ├── IView.ts             # Shared view contract (all renderers)
 │   ├── createView.ts        # Factory + dynamic cpp import (disposes a WebGPU view whose boot failed)
 │   ├── canvasSizing.ts      # CanvasSizer: the one resize policy for all three renderers (see Canvas sizing)
+│   ├── lostOverlay.ts       # The shared "GPU lost" banner (WebGPU device loss, WebGL2 context loss)
+│   ├── renderContext.ts     # window events a renderer fires on context loss / restore (see GPU context loss)
 │   └── rendererPreference.ts
 ├── viewCpp/
 │   ├── EmscriptenView.ts    # C++ renderer IView adapter (opt-in)
 │   └── CppRendererLoader.ts # Loads public/cpp/tetris_renderer.*
-├── viewWebGL2/              # WebGL2 renderer (auto fallback when no adapter; glBloom.ts = bloom pass; contextAttributes.ts = pinned context attributes)
+├── viewWebGL2/              # WebGL2 renderer (auto fallback when no adapter; glBloom.ts = bloom pass; contextAttributes.ts = pinned context attributes; contextLoss.ts = webglcontextlost/restored wiring)
 ├── dev/
 │   ├── maskLabGate.ts       # Tiny always-loaded gate for ?masklab (imports nothing)
 │   ├── textureMaskLab.ts    # Mask/material authoring UI — lazy chunk, loaded only under ?masklab
@@ -352,6 +355,67 @@ rAF → accumulate dt → per SIM_TICK_MS: input phase → FrameStepper.advance(
 - **Determinism tests:** `tests/sim-clock.test.ts` (live loop with uneven deltas vs `GameSimulator` vs the
   recorded `.ttr` vs `VersusLockstepSim` board 0, and a ratchet that only one gravity integrator exists).
 
+### Pause-aware time (and what must not use it)
+- **Rules time is already pause-proof.** `Game.modeElapsedMs` (what the HUD clock, leaderboards and run stats read) only
+  advances inside `Game.update(SIM_TICK_MS)`, and pause stops the loop and clears the accumulator, so wall-clock seconds
+  spent paused cannot reach it. At most one partial tick (< 16.7 ms) is dropped at a resume, in the player's favour.
+- **`GameClock`** (`game/systems/game-clock.ts`) is the same guarantee for everything else that wants "gameplay time":
+  `now()`, `elapsedSince(t)`, `advance(dtMs)`. `controller/gameLoop.ts` advances it by `SIM_TICK_MS` per rules tick (not in
+  pause, not in hit-stop). It is **monotonic and never reset**, so a stored "last fired at" stays valid across restarts.
+  The controller owns it (`Controller.clock`); `index.ts` passes the same instance to the subliminal flash cooldown.
+- **Do not put everything on it.** A DOM overlay or audio cue that must *finish on screen* (a subliminal flash, floating text,
+  the reverse-video `setTimeout`) keeps a wall-clock timer: on the gameplay clock it would freeze mid-flash behind the pause
+  menu. Visual effect time follows the render `dt` instead (`LineClearAnimator.update(dt)`), which also stops while paused.
+- **Lint:** `no-restricted-properties` forbids `Date.now()` in `src/game*`, `controller*`, `replay/`, `effects/`, `versus/`,
+  `bot/`. A genuine wall-clock need (a persisted date) keeps `Date.now()` with an `eslint-disable-next-line ... -- reason`.
+  Network code and the render directories are deliberately outside the rule.
+- **Tests:** `tests/game-clock.test.ts` (a 5 s pause adds nothing; cooldown and line-clear effect ignore wall time) and
+  `tests/e2e/pause-clock.spec.ts` (the real pause key, 3 s paused, clock unchanged).
+
+### Frame-rate independence (visual constants)
+- `x *= 0.95` or `x += (t - x) * 0.2` once per rendered frame runs 2.4x faster at 144 Hz than at 60 Hz. For visuals that follow
+  the render `dt`, use `utils/frameRate.ts`: `frameDecay(f, dt)`, `frameLerp(k, dt)`, `frameScale(dt)` keep the constant's
+  meaning ("per 1/60 s") and raise it to the frames `dt` spans: identical at 60 Hz, same curve in seconds elsewhere.
+- Converted: the jellyfish system (`jellyfishParticles.update`) and the video background (`reactiveVideo.animate`: filter
+  decays, playback-rate easing, slow-motion timer, reverse seek). The camera itself is already `dt`/wall-time based
+  (`updateCameraAndUniforms`: `1 / (1 + dt * 10)` shake smoothing, sinusoids on wall time); there is no player-driven orbit or zoom.
+- **Known residual:** `VisualEffects.getShakeOffset()` draws fresh white noise on every call, so shake *frequency* follows the
+  frame rate (its amplitude is smoothed by a `dt` filter). Fixing it changes the 60 Hz look, so it is left as is.
+- Rules never need this: they run in fixed ticks. **Tests:** `tests/frame-rate.test.ts` (helpers; jellyfish and the real
+  `ReactiveVideoBackground.animate()` at 30 / 60 / 144 Hz).
+
+### GPU context loss
+- **WebGPU:** `device.lost` recovery re-initialises in place behind the device-lost overlay (`webgpu/gpuContext.ts`).
+- **WebGL2** (the only WebGL context in the app): `viewWebGL2/contextLoss.ts` listens for `webglcontextlost` (always
+  `preventDefault()`, or the browser never restores) and `webglcontextrestored`. On loss the view stops drawing, shows the shared
+  overlay (`view/lostOverlay.ts`), sets `IView.renderContextLost` and fires `tetris-render-context-lost` on `window`;
+  `index.ts` pauses the active controller. Controllers refuse `resume()` / `play()` while it is set, so nobody plays a board
+  nobody can see. On restore the view rebuilds everything built from the context (block renderer, textures, bloom; the `gl`
+  object survives, its resources do not), removes the overlay and fires `tetris-render-context-restored`. The match stays
+  **paused** and the pause menu is up: the player resumes when ready. A second loss during the rebuild discards the stale
+  rebuild (epoch counter); a rebuild that throws leaves the overlay up with a reload message. `dispose()` aborts the
+  listeners *before* its deliberate `loseContext()`, so tearing a view down never looks like a loss.
+- There is no run persistence, so "reload and resume the same run" is not offered: a reload starts a new game.
+- **Tests:** `tests/webgl2-context-loss.test.ts` (listener contract) and `tests/e2e/context-loss.spec.ts` (two real
+  `WEBGL_lose_context` cycles: overlay, paused, clock frozen, resume refused, rebuilt renderer reads back drawn pixels, playable).
+
+### Listener lifetimes (audit)
+At audit time: 118 `addEventListener` call sites in 23 files (`src/` + `index.ts`) against 14 `removeEventListener` (the issue's
+~159 / 8 counts a looser pattern). Almost all are
+**app-lifetime**: registered once at boot on DOM or `document`/`window` that lives as long as the page (`index.ts`, settings
+and HUD UIs, PWA, a11y, replay panel, online-versus overlay, the lazy mask lab, touch controls). Those need no teardown.
+The audit looked for listeners attached to something created *repeatedly*:
+- `VersusController` / `OnlineVersusController`: bound handlers with symmetric removal, and they are created once and reused. OK.
+- Game-over buttons (`viewGameEvents.renderEndScreen`): fresh DOM per game over, so listeners die with the nodes. OK.
+- **Fixed:** `Controller.destroy()` removed 2 of its 4 document/window listeners (keydown/keyup stayed). **Fixed:** no view's
+  `dispose()` stopped its `ReactiveVideoBackground` (a self-scheduling rAF loop, 5 listeners per video, 3 DOM nodes) or, on
+  WebGPU, `ChaosModeController`'s `document` keydown. Both now own an `AbortController` and `dispose()` it.
+- **Convention:** one `AbortController` per scope, pass `{ signal }` to every `addEventListener`, abort in `dispose()` /
+  `destroy()`. Existing correct add/remove pairs (versus controllers, `CanvasSizer`) were left alone.
+- **Noticed, not changed:** the game-over overlay is created in an 800 ms `setTimeout` that nothing cancels, so restarting
+  within 800 ms of a loss can still raise it over the new game.
+- **Tests:** `tests/listener-lifetime.test.ts` (listener / rAF / DOM counts after `dispose()`), `tests/e2e/listener-lifetime.spec.ts`.
+
 ### Playfield Storage
 - 1D `Int8Array` of 200 cells (10 columns × 20 rows) per board; Y-down (`y = 0` is the top)
 - Shared with WASM via direct memory access for fast collision detection
@@ -505,6 +569,8 @@ protocol or a static server at any prefix. `npm run preview` after a default bui
 | Black screen / init failure | Needs WebGPU (Chrome/Edge 113+); see the boot policy above and `window.webgpuProbe`. |
 | Tests fail with "Using JS fallback" | `public/release.wasm` missing or corrupt — `npm run asbuild:release`. |
 | Laggy / broken auto-repeat | Movement logic was moved into an event handler (convention 7). |
+| Lint: `'Date.now' is restricted` | Gameplay time must be pause-aware: use `GameClock` / `Game.modeElapsedMs` (see *Pause-aware time*); for a persisted date, `eslint-disable-next-line no-restricted-properties -- reason`. |
+| An effect fades 2.4x faster on a 144 Hz display | A per-frame `x *= k` / lerp on the render path: use `utils/frameRate.ts` (see *Frame-rate independence*). |
 | Background video invisible | Opaque clear or wrong `alphaMode` (convention 6). |
 | `?renderer=webgpu-cpp` shows the fatal overlay | `public/cpp/tetris_renderer.wasm` missing/stale — `npm run cpp:release` (needs emsdk); there is no rescue by design. |
 | cpp edits not visible | Re-run `npm run cpp:release` and hard-refresh. |
@@ -573,4 +639,8 @@ Tests live in `tests/` (a few are co-located, e.g. `src/webgpu/materials.test.ts
 - `bloom-chain-cache-dawn.test.ts` / `particle-upload.test.ts` — bloom bind groups built once per input/resize; particle uploads batched per contiguous run
 - `canvas-sizing.test.ts` / `extreme-camera.test.ts` — the shared ResizeObserver policy (exact device pixels, DPR-only changes, removable listeners) and the cached debug-camera flag
 - `tests/e2e/lifecycle.spec.ts` — forcing device loss twice recovers each time with one perf overlay and one live device
+- `game-clock.test.ts` / `tests/e2e/pause-clock.spec.ts` — pause-aware time: a 5 s pause adds nothing to match time or the clock, the subliminal cooldown and line-clear effect ignore wall time
+- `frame-rate.test.ts` — `frameRate` helpers; jellyfish and the real video-background `animate()` land on the same state at 30 / 60 / 144 Hz
+- `webgl2-context-loss.test.ts` / `tests/e2e/context-loss.spec.ts` — the context-loss listener contract; two real `WEBGL_lose_context` cycles leave a paused, then playable and drawing, game
+- `listener-lifetime.test.ts` / `tests/e2e/listener-lifetime.spec.ts` — `dispose()` / `destroy()` leave no listeners, rAF loop or DOM behind
 - `vite-base.test.ts` — `VITE_BASE` resolution

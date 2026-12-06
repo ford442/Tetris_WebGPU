@@ -22,6 +22,13 @@ export interface IView {
   bloomEnabled?: boolean;
   useWireframe?: boolean;
 
+  /**
+   * The renderer has lost its GPU context (WebGL2 `webglcontextlost`) and has not finished rebuilding.
+   * Controllers refuse to resume or start a match while it is set. Absent = the renderer cannot lose one
+   * this way (WebGPU recovers a lost device in place, behind its own overlay).
+   */
+  readonly renderContextLost?: boolean;
+
   render(dt: number): void;
   /** Release the renderer: listeners, GPU resources/device, and the DOM it added. Idempotent. */
   dispose?(): void;

@@ -15,12 +15,13 @@
  *
  * Usage (wired in controller + index.ts):
  *   subliminal.triggerReinforcement('lineClear', 'strong');
- *   subliminal.checkBackgroundReinforcement(playTimeMs);
+ *   subliminal.checkBackgroundReinforcement();   // every rules tick; time comes from the GameClock
  *
  * This is an experimental feature. See GitHub issues for UI polish, audio, self-experiment tools, etc.
  */
 
 import { gameLogger, isDebugEnabled } from '../utils/logger.js';
+import type { GameClock } from '../game/systems/game-clock.js';
 
 export type SubliminalContext =
   | 'lineClear'
@@ -41,6 +42,11 @@ export interface SubliminalOptions {
   flashDurationMin?: number;
   flashDurationMax?: number;
   minIntervalMs?: number;
+  /**
+   * Gameplay time for the flash cooldown and the background cadence (see `game/systems/game-clock.ts`).
+   * Required: a clock nobody advances would never let a cooldown expire.
+   */
+  clock: GameClock;
   onStrongCue?: () => void;
 }
 
@@ -87,8 +93,10 @@ const CONTEXT_BIAS: Record<SubliminalContext, string[]> = {
 export class SubliminalReinforcement {
   private enabled: boolean;
   private overlay: HTMLDivElement | null = null;
-  private lastFlashTime = 0;
+  /** Gameplay time of the last flash; -Infinity so the first one is never on cooldown. */
+  private lastFlashTime = Number.NEGATIVE_INFINITY;
   private lastBackgroundTime = 0;
+  private readonly clock: GameClock;
   private recentWords: string[] = []; // simple anti-repetition ring buffer
   private readonly maxRecent = 4;
 
@@ -100,7 +108,7 @@ export class SubliminalReinforcement {
   private readonly backgroundMax: number = 90_000;
   private readonly onStrongCue?: () => void;
 
-  constructor(options: SubliminalOptions = {}) {
+  constructor(options: SubliminalOptions) {
     // Default ON for the experimental phase (user can disable immediately via pause menu).
     // Future versions may default to false for stricter transparency.
     const saved = (typeof localStorage !== 'undefined')
@@ -112,6 +120,7 @@ export class SubliminalReinforcement {
     this.flashDurationMin = options.flashDurationMin ?? 25;
     this.flashDurationMax = options.flashDurationMax ?? 45;
     this.minIntervalMs = options.minIntervalMs ?? 8500;
+    this.clock = options.clock;
     this.onStrongCue = options.onStrongCue;
 
     // Create (or re-use) the overlay on construction
@@ -156,7 +165,7 @@ export class SubliminalReinforcement {
   ): void {
     if (!this.enabled) return;
 
-    const now = Date.now();
+    const now = this.clock.now();
     if (now - this.lastFlashTime < this.minIntervalMs) {
       return; // cooldown
     }
@@ -172,11 +181,13 @@ export class SubliminalReinforcement {
   }
 
   /**
-   * Called every frame from the controller when actively playing.
-   * Fires a very low-intensity background reinforcement on a slow random cadence.
+   * Called every rules tick from the controller when actively playing.
+   * Fires a very low-intensity background reinforcement on a slow random cadence, measured in
+   * gameplay time: paused seconds do not count toward it.
    */
-  checkBackgroundReinforcement(elapsedPlayMs: number): void {
+  checkBackgroundReinforcement(): void {
     if (!this.enabled) return;
+    const elapsedPlayMs = this.clock.now();
     if (elapsedPlayMs - this.lastBackgroundTime < this.backgroundMin) return;
 
     // Random window 45-90s
@@ -306,6 +317,8 @@ export class SubliminalReinforcement {
       }
     };
 
+    // Wall clock on purpose: this ends a DOM flash, which must disappear on time even if the game
+    // pauses mid-flash. A gameplay-clock timer would leave it stuck on screen behind the pause menu.
     setTimeout(reset, actualDuration);
 
     // Optional future audio

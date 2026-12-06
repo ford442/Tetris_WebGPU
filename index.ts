@@ -2,10 +2,12 @@ import Game from "./src/game.js";
 import { createView, getRendererPreference } from "./src/view/createView.js";
 import type { IView } from "./src/view/IView.js";
 import { showRendererBadge } from "./src/view/rendererBadge.js";
+import { RENDER_CONTEXT_LOST_EVENT } from "./src/view/renderContext.js";
 import Controller from "./src/controller.js";
 import { installDeterministicRuntime } from "./src/deterministic.js";
 import SoundManager from "./src/sound.js";
 import { SubliminalReinforcement } from './src/effects/subliminalReinforcement.js';
+import { GameClock } from './src/game/systems/game-clock.js';
 import { initSettingsUI } from './src/settings/settingsUI.js';
 import { inferQualityFromToggles, saveGameSettings } from './src/config/gameSettings.js';
 import { WasmCore } from './src/wasm/WasmCore.js';
@@ -155,7 +157,10 @@ void (async () => {
   // The pause menu toggle (injected above) syncs this live.
   // ===================================================================
   const subliminalEnabled = localStorage.getItem('tetris_subliminal_enabled') !== 'false';
+  // One pause-aware clock for the controller's rules ticks and every cooldown measured against them.
+  const gameClock = new GameClock();
   const subliminal = new SubliminalReinforcement({
+    clock: gameClock,
     enabled: subliminalEnabled,
     onStrongCue: () => {
       view.triggerNeonBloomFlashEffects?.(0.42);
@@ -164,7 +169,7 @@ void (async () => {
   });
   window.subliminalReinforcement = subliminal;
 
-  const controller = new Controller(game, view, view, soundManager);
+  const controller = new Controller(game, view, view, soundManager, gameClock);
   let versusController: VersusController | null = null;
   let onlineVersusController: OnlineVersusController | null = null;
 
@@ -173,6 +178,10 @@ void (async () => {
     if (versusController?.isPlaying || versusController?.isPaused) return versusController;
     return controller;
   };
+
+  // The renderer lost its GPU context (WebGL2 `webglcontextlost`): stop the match behind the view's
+  // overlay. Resuming is refused until the view reports it has rebuilt (`IView.renderContextLost`).
+  window.addEventListener(RENDER_CONTEXT_LOST_EVENT, () => activeController().pause());
 
   initSettingsDrawer(ui, () => {
     if (versusController?.isPlaying || versusController?.isPaused ||

@@ -4,6 +4,7 @@
  */
 
 import { videoLogger } from '../utils/logger.js';
+import { frameDecay, frameLerp, frameScale } from '../utils/frameRate.js';
 import { resolveVideoUrl } from '../config/videoConfig.js';
 import { probeVideoAvailability, resolveLevelVideoSrc } from './videoManifest.js';
 
@@ -195,6 +196,11 @@ export interface VideoEffect {
 }
 
 export class ReactiveVideoBackground {
+  /** Every listener below and the rAF loop live exactly as long as this background; see {@link dispose}. */
+  private readonly lifetime = new AbortController();
+  private rafId = 0;
+  private disposed = false;
+
   videoElement: HTMLVideoElement;
   secondaryVideo: HTMLVideoElement;
   glitchOverlay: HTMLDivElement; // NEW: Glitch overlay element
@@ -306,7 +312,7 @@ export class ReactiveVideoBackground {
     void this.initializeAssets();
 
     // Setup animation loop for smooth effects
-    this.animate();
+    this.animate(performance.now());
   }
 
   /** Probe which MP4s exist; disables video path when none are reachable. */
@@ -355,6 +361,7 @@ export class ReactiveVideoBackground {
   }
 
   private createVideoElement(): HTMLVideoElement {
+    const { signal } = this.lifetime;
     const video = document.createElement('video');
     video.autoplay = true;
     video.loop = true;
@@ -374,10 +381,10 @@ export class ReactiveVideoBackground {
         const playOnInteraction = () => {
           video.play().catch(() => {});
         };
-        document.addEventListener('click', playOnInteraction, { once: true });
-        document.addEventListener('keydown', playOnInteraction, { once: true });
+        document.addEventListener('click', playOnInteraction, { once: true, signal });
+        document.addEventListener('keydown', playOnInteraction, { once: true, signal });
       });
-    });
+    }, { signal });
 
     video.addEventListener('error', () => {
       videoLogger.warn('Failed to load video, using procedural fallback');
@@ -394,24 +401,24 @@ export class ReactiveVideoBackground {
         video.style.display = 'none';
         this.isVideoPlaying = false;
       }
-    });
+    }, { signal });
     
     video.addEventListener('playing', () => {
       video.style.opacity = '1';
       this.isVideoPlaying = true;
-    });
+    }, { signal });
     
     video.addEventListener('pause', () => {
       if (this.videoElement.paused && this.secondaryVideo.paused) {
         this.isVideoPlaying = false;
       }
-    });
+    }, { signal });
     
     video.addEventListener('ended', () => {
       if (this.videoElement.paused && this.secondaryVideo.paused) {
         this.isVideoPlaying = false;
       }
-    });
+    }, { signal });
     
     return video;
   }
@@ -844,11 +851,44 @@ export class ReactiveVideoBackground {
     }
   }
 
+  /**
+   * Stop the animation loop, drop every listener (video events and the autoplay-retry hooks on
+   * `document`) and take the elements out of the page. Without this a disposed view's background kept
+   * animating, forever, behind whatever replaced it. Idempotent.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    cancelAnimationFrame(this.rafId);
+    this.lifetime.abort();
+    for (const video of [this.videoElement, this.secondaryVideo, this.preloadVideo]) {
+      if (!video) continue;
+      video.pause();
+      video.removeAttribute('src'); // release the media resource, not just the element
+      video.load();
+      video.remove();
+    }
+    this.preloadVideo = null;
+    this.glitchOverlay.remove();
+  }
+
+  /** rAF timestamp of the previous `animate()` step; 0 until the first one. */
+  private lastAnimateMs = 0;
+
   // ENHANCED: Animation loop with extended playback range
-  private animate(): void {
+  //
+  // Every constant below was tuned per 60 Hz frame; `dt` (the real time since the last step, clamped to
+  // 100 ms so a background tab does not decay everything at once) turns them into curves in seconds,
+  // so a 144 Hz display plays the same video effects as a 60 Hz one (see utils/frameRate.ts).
+  private animate(nowMs: number): void {
+    if (this.disposed) return;
+    const dt = this.lastAnimateMs > 0 ? Math.min(Math.max((nowMs - this.lastAnimateMs) / 1000, 0), 0.1) : 1 / 60;
+    this.lastAnimateMs = nowMs;
+    const frames = frameScale(dt);
+
     // Smooth playback rate transition
     const rateDiff = this.targetPlaybackRate - this.currentPlaybackRate;
-    this.currentPlaybackRate += rateDiff * 0.08; // Slightly smoother
+    this.currentPlaybackRate += rateDiff * frameLerp(0.08, dt); // Slightly smoother
     
     // Clamp to extended range
     this.currentPlaybackRate = Math.max(this.minPlaybackRate, 
@@ -858,7 +898,7 @@ export class ReactiveVideoBackground {
     let finalRate = this.currentPlaybackRate;
     if (this.isSlowMotion) {
       finalRate = this.basePlaybackRate;
-      this.slowMotionTimer -= 0.016;
+      this.slowMotionTimer -= dt; // seconds
       if (this.slowMotionTimer <= 0) {
         this.isSlowMotion = false;
         this.basePlaybackRate = 1.0;
@@ -878,23 +918,23 @@ export class ReactiveVideoBackground {
     
     // Handle reverse playback by seeking
     if (this.reversePlayback && this.videoElement.currentTime > 0.1) {
-      this.videoElement.currentTime -= 0.04; // ~25fps reverse
+      this.videoElement.currentTime -= 0.04 * frames; // ~25fps reverse
     }
     
     // Decay target rate back to normal
-    this.targetPlaybackRate = Math.max(1.0, this.targetPlaybackRate * 0.992);
+    this.targetPlaybackRate = Math.max(1.0, this.targetPlaybackRate * frameDecay(0.992, dt));
     
     // Decay glitch
-    this.glitchIntensity *= 0.94;
+    this.glitchIntensity *= frameDecay(0.94, dt);
     if (this.glitchIntensity < 0.01) this.glitchIntensity = 0;
     
     // Decay combo tint
-    this.comboTint *= 0.97;
+    this.comboTint *= frameDecay(0.97, dt);
     if (this.comboTint < 0.01) this.comboTint = 0;
     
     // Decay invert/sepia
-    this.invert *= 0.95;
-    this.sepia *= 0.95;
+    this.invert *= frameDecay(0.95, dt);
+    this.sepia *= frameDecay(0.95, dt);
 
     // Advance aurora wave parameters with game time (for the auroraBackground shader when active for future theme)
     const currentTime = performance.now() / 1000.0;
@@ -908,17 +948,17 @@ export class ReactiveVideoBackground {
       this.seaCreaturePulse = breathing + this.seaCreatureIntensity * 0.3;
       
       // Decay creature intensity
-      this.seaCreatureIntensity *= 0.96;
+      this.seaCreatureIntensity *= frameDecay(0.96, dt);
       if (this.seaCreatureIntensity < 0.01) this.seaCreatureIntensity = 0;
       
       // Simulate creature swim offset
-      this.creatureSwimOffset += 0.016 * (1 + this.seaCreatureIntensity);
+      this.creatureSwimOffset += 0.016 * frames * (1 + this.seaCreatureIntensity);
     }
     
     // Apply filters
     this.applyFilters();
     
-    requestAnimationFrame(() => this.animate());
+    this.rafId = requestAnimationFrame((t) => this.animate(t));
   }
 
   // ENHANCED: Get video suggestions with level mapping

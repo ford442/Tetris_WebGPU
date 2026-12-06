@@ -23,6 +23,7 @@ import { INPUT_CONFIG } from "./config/gameConfig.js";
 import { ReplayRecorder, generateReplaySeed } from "./replay/recorder.js";
 import { actionNameToMask, type ReplayActionName } from "./replay/actions.js";
 import { FrameStepper } from "./replay/frameStepper.js";
+import { GameClock } from "./game/systems/game-clock.js";
 import type { ReplayFile } from "./replay/format.js";
 import { HintOverlay } from "./bot/hint.js";
 import { toggleExtremeCamera } from "./dev/extremeCamera.js";
@@ -104,7 +105,10 @@ export default class Controller {
 
   lastTime: number = 0;
   lastLevel: number = 1;
-  playTimeMs: number = 0;
+  /** Pause-aware gameplay time; shared with whatever else needs cooldowns that pausing must not shorten. */
+  readonly clock: GameClock;
+  /** Aborted by {@link destroy}: the one scope for this controller's document/window listeners. */
+  private readonly lifetime = new AbortController();
   /** Real time not yet consumed by fixed rules ticks (see controller/gameLoop.ts). */
   simAccumMs: number = 0;
 
@@ -118,7 +122,8 @@ export default class Controller {
   lastReplayFile: ReplayFile | null = null;
   onReplayFinished: ((file: ReplayFile) => void) | null = null;
 
-  constructor(game: Game, view: IView, viewWebGPU: IView, soundManager: SoundManager) {
+  constructor(game: Game, view: IView, viewWebGPU: IView, soundManager: SoundManager, clock: GameClock = new GameClock()) {
+    this.clock = clock;
     this.game = game;
     this.view = view;
     this.viewWebGPU = viewWebGPU;
@@ -130,8 +135,9 @@ export default class Controller {
     this.gameLoopID = null;
     this.intervalID = null;
 
-    document.addEventListener("keydown", this.handleKeyDown.bind(this));
-    document.addEventListener("keyup", this.handleKeyUp.bind(this));
+    const { signal } = this.lifetime;
+    document.addEventListener("keydown", this.handleKeyDown.bind(this), { signal });
+    document.addEventListener("keyup", this.handleKeyUp.bind(this), { signal });
 
     // Auto-pause on tab blur or visibility change
     this.boundBlurOrHidden = () => {
@@ -139,13 +145,13 @@ export default class Controller {
         this.pause();
       }
     };
-    window.addEventListener("blur", this.boundBlurOrHidden);
+    window.addEventListener("blur", this.boundBlurOrHidden, { signal });
     this.boundVisibilityChange = () => {
       if (document.hidden) {
         this.boundBlurOrHidden();
       }
     };
-    document.addEventListener("visibilitychange", this.boundVisibilityChange);
+    document.addEventListener("visibilitychange", this.boundVisibilityChange, { signal });
 
     // Initialize touch controls
     addTouchControlStyles();
@@ -234,7 +240,7 @@ export default class Controller {
   }
 
   play(): void {
-    if (this.isPlaying) return;
+    if (this.isPlaying || this.viewWebGPU.renderContextLost) return;
     void this.soundManager.unlockAudio();
     this.isPlaying = true;
     this.isPaused = false;
@@ -245,7 +251,6 @@ export default class Controller {
 
     // Stop gravity timer - now handled in gameLoop
     this.stopTimer();
-    this.playTimeMs = 0;
 
     this.lastLevel = this.game.level;
     this.lastTime = performance.now();
@@ -291,7 +296,8 @@ export default class Controller {
   }
 
   resume(): void {
-    if (!this.isPaused) return;
+    // Stays paused behind the overlay until the renderer has rebuilt: never play a board nobody can see.
+    if (!this.isPaused || this.viewWebGPU.renderContextLost) return;
     void this.soundManager.unlockAudio();
     this.isPaused = false;
     this.isPlaying = true;
@@ -341,9 +347,9 @@ export default class Controller {
     }
   }
 
+  /** Detach every document/window listener this controller registered (it used to leave keydown/keyup). */
   destroy(): void {
-    window.removeEventListener("blur", this.boundBlurOrHidden);
-    document.removeEventListener("visibilitychange", this.boundVisibilityChange);
+    this.lifetime.abort();
   }
 
   updateView(): void {
@@ -372,7 +378,6 @@ export default class Controller {
     this.actionTimers.left = 0;
     this.actionTimers.right = 0;
     this.actionTimers.down = 0;
-    this.playTimeMs = 0;
 
     this.isPaused = false;
     this.hidePauseMenu();

@@ -7,6 +7,7 @@
  * and later surfaces (C++ handoff) can share the same behavior.
  */
 import type { CanvasSize } from '../view/canvasSizing.js';
+import { removeDeviceLostOverlay, showDeviceLostOverlay } from '../view/lostOverlay.js';
 import { renderLogger } from '../utils/logger.js';
 import { loadGameSettings, type GameSettings } from '../config/gameSettings.js';
 import { registerGpuDevice, type DeviceOwner } from './gpuChores/deviceRegistry.js';
@@ -582,7 +583,7 @@ async function handleDeviceLost(view: GpuDeviceLifecycleHost): Promise<void> {
     }
     if (view.device) {
       view._deviceLost = false;
-      removeDeviceLostOverlay(view.element);
+      removeDeviceLostOverlay();
       renderLogger.info('GPU device recovered');
     } else {
       throw new Error('re-init produced no device');
@@ -600,33 +601,6 @@ async function handleDeviceLost(view: GpuDeviceLifecycleHost): Promise<void> {
   } finally {
     view._recoveringDevice = false;
   }
-}
-
-const DEVICE_LOST_OVERLAY_ID = 'tetris-device-lost-overlay';
-
-function showDeviceLostOverlay(element: HTMLElement | undefined, message: string): void {
-  if (!element || typeof document === 'undefined') return;
-  let overlay = document.getElementById(DEVICE_LOST_OVERLAY_ID) as HTMLDivElement | null;
-  if (!overlay) {
-    overlay = document.createElement('div');
-    overlay.id = DEVICE_LOST_OVERLAY_ID;
-    overlay.style.cssText = [
-      'position:absolute', 'top:0', 'left:0', 'right:0', 'bottom:0',
-      'display:flex', 'align-items:center', 'justify-content:center',
-      'z-index:1000', 'pointer-events:none',
-      'font-family:sans-serif', 'font-size:18px', 'color:#fff',
-      'background:rgba(0,0,0,0.6)', 'text-align:center', 'padding:1em',
-    ].join(';');
-    element.appendChild(overlay);
-  }
-  overlay.textContent = message;
-}
-
-function removeDeviceLostOverlay(element: HTMLElement | undefined): void {
-  if (typeof document === 'undefined') return;
-  const overlay = document.getElementById(DEVICE_LOST_OVERLAY_ID);
-  if (overlay) overlay.remove();
-  void element;
 }
 
 /**

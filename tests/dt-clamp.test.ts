@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { clampDt, runControllerFrame, type ControllerLoopHost } from '../src/controller/gameLoop.js';
 import Game from '../src/game.js';
+import { GameClock } from '../src/game/systems/game-clock.js';
 import { FrameStepper, SIM_TICK_MS } from '../src/replay/frameStepper.js';
 
 describe('dt clamping', () => {
@@ -44,7 +45,7 @@ describe('dt clamping', () => {
       subliminal: null,
       lastTime: 1000,
       lastLevel: 1,
-      playTimeMs: 0,
+      clock: new GameClock(),
       simAccumMs: 0,
       hitStopFrames: 0,
       presentationFailures: 0,
@@ -66,7 +67,7 @@ describe('dt clamping', () => {
     expect(stepper.frame).toBeLessThanOrEqual(ticks);
     expect(dtsSeenByInput.length).toBe(stepper.frame);
     for (const dt of dtsSeenByInput) expect(dt).toBe(SIM_TICK_MS);
-    expect(host.playTimeMs).toBeCloseTo(stepper.frame * SIM_TICK_MS, 6);
+    expect(host.clock.now()).toBeCloseTo(stepper.frame * SIM_TICK_MS, 6);
     expect(host.simAccumMs).toBeLessThan(SIM_TICK_MS);
     expect(host.simAccumMs).toBeGreaterThanOrEqual(0);
 
