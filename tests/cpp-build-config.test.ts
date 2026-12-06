@@ -127,6 +127,12 @@ describe('link flags', () => {
     expect(debug).toContain('ASSERTIONS=2');
   });
 
+  it('a sanitizer build drops SAFE_HEAP (emcc: "ASan does not work with SAFE_HEAP")', () => {
+    const asan = linkFlags(config, 'debug', { sanitize: true }).join(' ');
+    expect(asan).not.toContain('SAFE_HEAP');
+    expect(asan).toContain('ASSERTIONS=2');
+  });
+
   it('exports every symbol in the list', () => {
     const flag = linkFlags(config, 'release').find((f: string) => f.startsWith('EXPORTED_FUNCTIONS='))!;
     expect(JSON.parse(flag.slice('EXPORTED_FUNCTIONS='.length))).toEqual(exportedFunctions(config));
