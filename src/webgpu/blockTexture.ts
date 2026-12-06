@@ -260,7 +260,10 @@ export const BLOCK_COLOR_LOD_BIAS = 0.0;
 export const BLOCK_TEXTURE_CONFIG_JSON = 'blockTextureConfig.json';
 
 /**
- * Default configuration for block.png — subregion mode picking the middle crystal block.
+ * Authoring preset for the 2816×1536 block.png atlas — subregion mode picking the middle
+ * crystal block. block.png is authoring-only and is not shipped; the runtime default is
+ * DEFAULT_BLOCK_TEXTURE_CONFIG (the cropped tile). Applied for large images by
+ * applyBlockTextureConfigForImageDimensions and by the texture mask lab.
  *
  * Pixel analysis of the 2816×1536 image located gold hinge valleys at:
  *   columns: x ≈ 344, 1037, 1733, 2430
@@ -272,7 +275,7 @@ export const BLOCK_TEXTURE_CONFIG_JSON = 'blockTextureConfig.json';
  * them off and left silver-chrome inner metal). Do not crop the top atlas row
  * as a square — the horizontal gold bar at y≈296 would sit in the glass.
  */
-export const DEFAULT_BLOCK_TEXTURE_CONFIG: BlockTextureConfig = {
+export const ATLAS_BLOCK_TEXTURE_PRESET: BlockTextureConfig = {
   url: 'block.png',
   samplingMode: 'subregion',
   subregionX: 0.368,
@@ -304,6 +307,21 @@ export const DEFAULT_BLOCK_TEXTURE_CONFIG: BlockTextureConfig = {
   warmthLumaBandA1: 0.55,
   warmthLumaBandB0: 0.82,
   warmthLumaBandB1: 0.95,
+};
+
+/**
+ * Shipped default: the pre-cropped tile (public/block-tile.webp), sampled whole.
+ * Must stay in sync with public/blockTextureConfig.json (tests/glass-params.test.ts).
+ */
+export const DEFAULT_BLOCK_TEXTURE_CONFIG: BlockTextureConfig = {
+  ...ATLAS_BLOCK_TEXTURE_PRESET,
+  url: 'block-tile.webp',
+  samplingMode: 'single',
+  subregionX: 0,
+  subregionY: 0,
+  subregionWidth: 1,
+  subregionHeight: 1,
+  subregionInset: 0,
 };
 
 /** Configuration for single-tile textures (e.g., a single 256x256 block image) */
@@ -510,7 +528,7 @@ export function resetBlockTextureConfig(): void {
 export function applyBlockTextureConfigForImageDimensions(width: number, height: number): void {
   const maxDim = Math.max(width, height);
   if (maxDim >= 2000) {
-    setBlockTextureConfig({ ...DEFAULT_BLOCK_TEXTURE_CONFIG, ...pickAtlasTuning(getBlockTextureConfig()) });
+    setBlockTextureConfig({ ...ATLAS_BLOCK_TEXTURE_PRESET, ...pickAtlasTuning(getBlockTextureConfig()) });
     return;
   }
 

@@ -4,20 +4,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listShippedFiles } from './build-budget-lib.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
 const BUDGET_BYTES = 4 * 1024 * 1024;
-
-function listShippedFiles(dir, prefix = '') {
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) return listShippedFiles(path.join(dir, entry.name), relative);
-    if (relative.startsWith('assets/video/') || relative.endsWith('.map')) return [];
-    return [{ path: relative, bytes: fs.statSync(path.join(dir, relative)).size }];
-  });
-}
 
 if (!fs.existsSync(DIST)) {
   console.error('[build-budget] dist/ missing; run npm run build first');

@@ -79,7 +79,7 @@ for (const viewport of [
     await expect(drawer).toBeHidden();
     await page.locator('#settings-button').click();
     await expect(drawer).toBeVisible();
-    expect(await page.evaluate(() => window.controller.isPaused)).toBe(true);
+    expect(await page.evaluate(() => (window as unknown as { controller: { isPaused: boolean } }).controller.isPaused)).toBe(true);
     const drawerSize = await drawer.evaluate((el) => ({ client: el.clientHeight, scroll: el.scrollHeight }));
     expect(drawerSize.scroll).toBeLessThanOrEqual(drawerSize.client + 1);
     for (const id of ['glitch-button', 'bloom-button', 'wire-button', 'video-toggle', 'image-sampled-theme', 'music-toggle']) {
@@ -87,7 +87,7 @@ for (const viewport of [
     }
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
-    await expect.poll(() => page.evaluate(() => window.controller.isPlaying)).toBe(true);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { controller: { isPlaying: boolean } }).controller.isPlaying)).toBe(true);
     await expect(page.locator('#pause-menu')).toBeHidden();
     await expect(page.locator('#settings-button')).toBeFocused();
     await page.locator('#settings-button').click();

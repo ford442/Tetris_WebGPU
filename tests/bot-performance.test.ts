@@ -32,20 +32,22 @@ describe('decision budget', () => {
     expect(median(times)).toBeLessThan(2);
   });
 
-  it('a 10-node slice (what the single-thread fallback does per idle callback) stays well under a frame', () => {
-    const worst = positions(60).reduce((max, p) => {
+  // Wall-clock budgets for a slice live in `npm run bot:bench`; timing on shared CI and busy dev boxes
+  // varies by 10x, so the gate asserts the deterministic property instead: a slice never exceeds its budget.
+  it('a 10-node slice (what the single-thread fallback does per idle callback) stays within its node budget', () => {
+    let steps = 0;
+    for (const p of positions(60)) {
       core.setPosition(p);
       core.searchBegin({ depth: 6, beam: 16 });
-      let slowest = 0;
       for (let i = 0; i < 20; i++) {
-        const t0 = performance.now();
+        const before = core.raw.botBfsRuns();
         const done = core.searchStep(10);
-        slowest = Math.max(slowest, performance.now() - t0);
+        expect(core.raw.botBfsRuns() - before).toBeLessThanOrEqual(10 + 1); // a slice may finish the BFS it is inside
+        steps++;
         if (done) break;
       }
-      return Math.max(max, slowest);
-    }, 0);
-    expect(worst).toBeLessThan(8); // a 60 Hz frame is 16.7 ms; observed ~0.5 ms
+    }
+    expect(steps).toBeGreaterThan(60);
   });
 
   it('every shipped difficulty finishes a decision inside its node budget, in Worker-sized time', () => {

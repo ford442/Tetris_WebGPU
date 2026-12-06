@@ -3,6 +3,7 @@ import { MASKLAB_CSS, MASKLAB_HTML } from './textureMaskLabUi.js';
 import {
   type BlockTextureConfig,
   SINGLE_TILE_TEXTURE_CONFIG,
+  ATLAS_BLOCK_TEXTURE_PRESET,
   DEFAULT_BLOCK_TEXTURE_CONFIG,
   DEFAULT_GLASS_PARAMS,
   DEFAULT_GLASS_REFRACTION_PARAMS,
@@ -146,13 +147,13 @@ function paramsToBlockTextureConfig(
   hasMask: boolean,
 ): Partial<BlockTextureConfig> {
   const obj: Partial<BlockTextureConfig> = {
-    ...DEFAULT_BLOCK_TEXTURE_CONFIG,
+    ...ATLAS_BLOCK_TEXTURE_PRESET,
     url: textureName,
     samplingMode: params.samplingMode,
     materialDetectionMode: params.materialDetectionMode,
     maskOuterForce: params.maskOuterForce,
     maskFeatherPx: params.maskFeatherPx,
-    maskDilatePx: DEFAULT_BLOCK_TEXTURE_CONFIG.maskDilatePx ?? 1,
+    maskDilatePx: ATLAS_BLOCK_TEXTURE_PRESET.maskDilatePx ?? 1,
     warmthLumaBandA0: params.warmthLumaBandA0,
     warmthLumaBandA1: params.warmthLumaBandA1,
     warmthLumaBandB0: params.warmthLumaBandB0,

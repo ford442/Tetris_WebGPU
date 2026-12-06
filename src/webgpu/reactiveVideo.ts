@@ -490,12 +490,49 @@ export class ReactiveVideoBackground {
 
   setWebGPUDevice(device: GPUDevice | null) {
     this.device = device;
+    this.externalTextureProbe = 'unknown';
     this.useWebGPUVideo = !!device && typeof device.importExternalTexture === 'function';
 
     // If WebGPU video is available, we keep the DOM elements hidden and use GPU compositing.
     const displayMode = this.useWebGPUVideo ? 'none' : 'block';
     this.videoElement.style.display = displayMode;
     this.secondaryVideo.style.display = displayMode;
+  }
+
+  /**
+   * importExternalTexture reports most failures (e.g. a decoder frame that cannot back a texture)
+   * as asynchronous validation errors, not exceptions, so a try/catch alone never falls back and the
+   * invalid texture poisons every bind group and command buffer that uses it. The first import is
+   * therefore probed inside a validation error scope; no external texture is handed to the renderer
+   * until that probe passes, and a failed probe switches to the DOM <video> for good.
+   */
+  private externalTextureProbe: 'unknown' | 'pending' | 'ok' | 'failed' = 'unknown';
+
+  private fallBackToDomVideo(reason: unknown): void {
+    videoLogger.warn('WebGPU external video texture unavailable, falling back to DOM video', reason);
+    this.externalTextureProbe = 'failed';
+    this.useWebGPUVideo = false;
+    this.videoTexture = null;
+    this.videoElement.style.display = 'block';
+    this.secondaryVideo.style.display = 'block';
+  }
+
+  private probeExternalTexture(device: GPUDevice): void {
+    this.externalTextureProbe = 'pending';
+    try {
+      device.pushErrorScope('validation');
+      device.importExternalTexture({ source: this.videoElement });
+      void device.popErrorScope().then(
+        (error) => {
+          if (error) this.fallBackToDomVideo(error.message);
+          else this.externalTextureProbe = 'ok';
+        },
+        (e: unknown) => this.fallBackToDomVideo(e),
+      );
+    } catch (e) {
+      void device.popErrorScope().catch(() => null);
+      this.fallBackToDomVideo(e);
+    }
   }
 
   getExternalVideoTexture(): GPUExternalTexture | null {
@@ -507,14 +544,14 @@ export class ReactiveVideoBackground {
       return null;
     }
 
+    if (this.externalTextureProbe === 'unknown') this.probeExternalTexture(this.device);
+    if (this.externalTextureProbe !== 'ok') return null;
+
     try {
       this.videoTexture = this.device.importExternalTexture({ source: this.videoElement });
       return this.videoTexture;
     } catch (e) {
-      videoLogger.warn('importExternalTexture failed, falling back to DOM video', e);
-      this.useWebGPUVideo = false;
-      this.videoElement.style.display = 'block';
-      this.secondaryVideo.style.display = 'block';
+      this.fallBackToDomVideo(e);
       return null;
     }
   }
