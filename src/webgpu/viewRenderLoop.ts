@@ -68,10 +68,11 @@ export function executeRenderLoop(view: WebGPUViewHost, dt: number) {
   }
 
   // Decay the neon burst (3x speed decay)
-  if (view.neonBurstUniform && view.neonBurstUniform[0] > 0) {
-    view.neonBurstUniform[0] *= Math.exp(-dt * 10.0);
-    if (view.neonBurstUniform[0] < 0.01) {
-      view.neonBurstUniform[0] = 0.0;
+  const neonBurst = view.neonBurstUniform;
+  if (neonBurst && neonBurst[0]! > 0) {
+    neonBurst[0] = neonBurst[0]! * Math.exp(-dt * 10.0);
+    if (neonBurst[0] < 0.01) {
+      neonBurst[0] = 0.0;
     }
   }
 
@@ -357,15 +358,15 @@ function updatePostProcessUniforms(view: WebGPUViewHost, time: number) {
   view._postProcessParams.time = time;
   view._postProcessParams.useGlitch = Math.max(view.useGlitch ? 1.0 : 0.0, view.visualEffects.glitchIntensity);
   const shockwaveActive = view.useShockwave !== false;
-  view._postProcessParams.shockwaveCenter[0] = view.visualEffects.shockwaveCenter[0];
-  view._postProcessParams.shockwaveCenter[1] = view.visualEffects.shockwaveCenter[1];
+  view._postProcessParams.shockwaveCenter[0] = view.visualEffects.shockwaveCenter[0]!;
+  view._postProcessParams.shockwaveCenter[1] = view.visualEffects.shockwaveCenter[1]!;
   view._postProcessParams.shockwaveTime = shockwaveActive ? view.visualEffects.shockwaveTimer : 0;
   view._postProcessParams.holdWarp = view.visualEffects.holdWarpTimer;
   view._postProcessParams.blackHoleTime = view.visualEffects.blackHoleTime;
   if (view._postProcessParams.blackHoleCenter) {
     if (view.visualEffects.blackHoleCenter && view.visualEffects.blackHoleCenter.length >= 2) {
-      view._postProcessParams.blackHoleCenter[0] = view.visualEffects.blackHoleCenter[0];
-      view._postProcessParams.blackHoleCenter[1] = view.visualEffects.blackHoleCenter[1];
+      view._postProcessParams.blackHoleCenter[0] = view.visualEffects.blackHoleCenter[0]!;
+      view._postProcessParams.blackHoleCenter[1] = view.visualEffects.blackHoleCenter[1]!;
     } else {
       view._postProcessParams.blackHoleCenter[0] = 0.5;
       view._postProcessParams.blackHoleCenter[1] = 0.5;
@@ -373,10 +374,10 @@ function updatePostProcessUniforms(view: WebGPUViewHost, time: number) {
   }
   
   const currentShockwaveParams = view.visualEffects.getShockwaveParams();
-  view._postProcessParams.shockwaveParams[0] = currentShockwaveParams[0];
-  view._postProcessParams.shockwaveParams[1] = currentShockwaveParams[1];
-  view._postProcessParams.shockwaveParams[2] = currentShockwaveParams[2];
-  view._postProcessParams.shockwaveParams[3] = currentShockwaveParams[3];
+  view._postProcessParams.shockwaveParams[0] = currentShockwaveParams[0]!;
+  view._postProcessParams.shockwaveParams[1] = currentShockwaveParams[1]!;
+  view._postProcessParams.shockwaveParams[2] = currentShockwaveParams[2]!;
+  view._postProcessParams.shockwaveParams[3] = currentShockwaveParams[3]!;
   
   view._postProcessParams.level = view.visualEffects.currentLevel;
   view._postProcessParams.warpSurge = view.visualEffects.warpSurge;
@@ -436,7 +437,7 @@ function updatePostProcessUniforms(view: WebGPUViewHost, time: number) {
   if (pf && pf.length === 20) {
     let minRow = 20;
     for (let r = 0; r < 20; r++) {
-      const row = pf[r];
+      const row = pf[r]!;
       for (let c = 0; c < 10; c++) {
         if (row[c] !== 0) {
           if (r < minRow) minRow = r;
@@ -453,10 +454,10 @@ function updatePostProcessUniforms(view: WebGPUViewHost, time: number) {
 
   // Line clear laser uniforms
   const laserY = view._postProcessParams.lineClearLaserY ?? [0, 0, 0, 0];
-  laserY[0] = view.visualEffects.lineClearLaserY[0];
-  laserY[1] = view.visualEffects.lineClearLaserY[1];
-  laserY[2] = view.visualEffects.lineClearLaserY[2];
-  laserY[3] = view.visualEffects.lineClearLaserY[3];
+  laserY[0] = view.visualEffects.lineClearLaserY[0]!;
+  laserY[1] = view.visualEffects.lineClearLaserY[1]!;
+  laserY[2] = view.visualEffects.lineClearLaserY[2]!;
+  laserY[3] = view.visualEffects.lineClearLaserY[3]!;
   view._postProcessParams.lineClearLaserY = laserY as [number, number, number, number];
   view._postProcessParams.lineClearLaserIntensity = view.visualEffects.lineClearLaserIntensity || 0;
 
@@ -469,7 +470,7 @@ function updatePostProcessUniforms(view: WebGPUViewHost, time: number) {
     for (let c = 0; c < 10; c++) {
       let top = 20.0;
       for (let r = 0; r < 20; r++) {
-        if (pf[r][c] !== 0) {
+        if (pf[r]![c] !== 0) {
           top = r;
           break;
         }
@@ -529,7 +530,7 @@ function renderBackgroundPass(view: WebGPUViewHost, commandEncoder: GPUCommandEn
   const renderVideo = view.reactiveVideoBackground?.isVideoPlaying ?? false;
   const videoTex = renderVideo ? (view.reactiveVideoBackground?.getExternalVideoTexture() ?? null) : null;
   const clearColors = view.visualEffects.getClearColors();
-  const colorAttachment0 = (view._backgroundPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0];
+  const colorAttachment0 = (view._backgroundPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0]!;
   const clearValue = colorAttachment0.clearValue as GPUColorDict;
   clearValue.r = clearColors.r;
   clearValue.g = clearColors.g;

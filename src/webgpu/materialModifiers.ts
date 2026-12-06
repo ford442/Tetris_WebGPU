@@ -155,5 +155,5 @@ export const MaterialModifiers: Record<string, MaterialModifier> = {
 };
 
 export function getMaterialModifier(name: string): MaterialModifier {
-  return MaterialModifiers[name] ?? MaterialModifiers.none;
+  return MaterialModifiers[name] ?? MaterialModifiers.none!;
 }

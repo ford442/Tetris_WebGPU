@@ -156,7 +156,7 @@ export async function tryLoadKtx2Texture(
     });
 
     for (let level = 0; level < file.levelCount; level++) {
-      const { byteOffset, byteLength } = file.levels[level];
+      const { byteOffset, byteLength } = file.levels[level]!;
       const width = Math.max(1, file.width >> level);
       const height = Math.max(1, file.height >> level);
       device.queue.writeTexture(

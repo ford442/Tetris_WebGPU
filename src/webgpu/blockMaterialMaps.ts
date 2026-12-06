@@ -59,8 +59,8 @@ export function heightFieldFromAlbedo(
   const out = new Float32Array(width * height);
   for (let i = 0; i < width * height; i++) {
     const o = i * 4;
-    const metal = albedo[o + 3] / 255;
-    out[i] = luma(albedo[o], albedo[o + 1], albedo[o + 2]) * (0.30 + 0.70 * metal);
+    const metal = albedo[o + 3]! / 255;
+    out[i] = luma(albedo[o]!, albedo[o + 1]!, albedo[o + 2]!) * (0.30 + 0.70 * metal);
   }
   return out;
 }
@@ -78,7 +78,7 @@ export function detailFieldFromHeight(
   const out = new Float32Array(width * height);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const h = (dx: number, dy: number) => heights[at(width, height, x + dx, y + dy) / 4];
+      const h = (dx: number, dy: number) => heights[at(width, height, x + dx, y + dy) / 4]!;
       const gx =
         h(-1, -1) + 2 * h(-1, 0) + h(-1, 1) - (h(1, -1) + 2 * h(1, 0) + h(1, 1));
       const gy =
@@ -128,12 +128,12 @@ export function bakeMaterialMapRgba(
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
       const o = i * 4;
-      const metal = albedo[o + 3] / 255;
+      const metal = albedo[o + 3]! / 255;
 
       const hx =
-        heights[at(width, height, x + 1, y) / 4] - heights[at(width, height, x - 1, y) / 4];
+        heights[at(width, height, x + 1, y) / 4]! - heights[at(width, height, x - 1, y) / 4]!;
       const hy =
-        heights[at(width, height, x, y + 1) / 4] - heights[at(width, height, x, y - 1) / 4];
+        heights[at(width, height, x, y + 1) / 4]! - heights[at(width, height, x, y - 1) / 4]!;
 
       // Tangent-space normal of the height field, scaled by the authored strength.
       let nx = -hx * strength * 8;
@@ -144,7 +144,7 @@ export function bakeMaterialMapRgba(
 
       out[o + 0] = Math.round((nx * 0.5 + 0.5) * 255);
       out[o + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      out[o + 2] = Math.round(bakeRoughnessValue(metal, detail[i], material) * 255);
+      out[o + 2] = Math.round(bakeRoughnessValue(metal, detail[i]!, material) * 255);
       out[o + 3] = Math.round(metal * 255);
     }
   }
@@ -157,8 +157,8 @@ export function packedMetalRoughnessPreview(map: MaterialMapBake): Uint8ClampedA
   const out = new Uint8ClampedArray(map.rgba.length);
   for (let i = 0; i < map.width * map.height; i++) {
     const o = i * 4;
-    out[o + 0] = map.rgba[o + 3];
-    out[o + 1] = map.rgba[o + 2];
+    out[o + 0] = map.rgba[o + 3]!;
+    out[o + 1] = map.rgba[o + 2]!;
     out[o + 2] = 0;
     out[o + 3] = 255;
   }
@@ -170,11 +170,11 @@ export function normalMapPreview(map: MaterialMapBake): Uint8ClampedArray {
   const out = new Uint8ClampedArray(map.rgba.length);
   for (let i = 0; i < map.width * map.height; i++) {
     const o = i * 4;
-    const nx = (map.rgba[o + 0] / 255) * 2 - 1;
-    const ny = (map.rgba[o + 1] / 255) * 2 - 1;
+    const nx = (map.rgba[o + 0]! / 255) * 2 - 1;
+    const ny = (map.rgba[o + 1]! / 255) * 2 - 1;
     const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
-    out[o + 0] = map.rgba[o + 0];
-    out[o + 1] = map.rgba[o + 1];
+    out[o + 0] = map.rgba[o + 0]!;
+    out[o + 1] = map.rgba[o + 1]!;
     out[o + 2] = Math.round((nz * 0.5 + 0.5) * 255);
     out[o + 3] = 255;
   }
@@ -254,7 +254,7 @@ export function measureBlockMaterialContract(
     for (let x = 0; x < width; x++) {
       const u = x / uDen;
       const o = (y * width + x) * 4;
-      const a = albedo[o + 3];
+      const a = albedo[o + 3]!;
       const metal = a / 255;
 
       if (a > 0 && a < 255) halo++;
@@ -271,7 +271,7 @@ export function measureBlockMaterialContract(
       }
 
       if (materialMap) {
-        const rough = materialMap[o + 2] / 255;
+        const rough = materialMap[o + 2]! / 255;
         if (metal >= 0.5) {
           metalRoughSum += rough;
           metalRoughCount++;
@@ -351,8 +351,8 @@ export function maskIoU(
   let intersection = 0;
   let union = 0;
   for (let i = 0; i < count; i++) {
-    const av = a[i * bytesPerPixel + alphaOffset] >= 128;
-    const bv = b[i * bytesPerPixel + alphaOffset] >= 128;
+    const av = a[i * bytesPerPixel + alphaOffset]! >= 128;
+    const bv = b[i * bytesPerPixel + alphaOffset]! >= 128;
     if (av && bv) intersection++;
     if (av || bv) union++;
   }

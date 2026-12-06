@@ -607,11 +607,11 @@ export class CppRendererLoader {
     }
 
     this.updatePieceStateFn?.(
-      packed[0],
-      packed[1],
-      packed[2],
-      packed[3],
-      packed[4],
+      packed[0]!,
+      packed[1]!,
+      packed[2]!,
+      packed[3]!,
+      packed[4]!,
       new DataView(packed.buffer).getFloat32(8, true),
     );
   }

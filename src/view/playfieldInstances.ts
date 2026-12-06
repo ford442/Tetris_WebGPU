@@ -26,14 +26,15 @@ export function buildPlayfieldInstances(
   if (!playfield) return instances;
 
   for (let row = 0; row < playfield.length; row++) {
-    for (let col = 0; col < playfield[row].length; col++) {
-      const value = playfield[row][col];
+    const cells = playfield[row]!;
+    for (let col = 0; col < cells.length; col++) {
+      const value = cells[col];
       if (!value) continue;
 
       const colorIndex = Math.abs(value);
       const alpha = value < 0 ? 0.35 : 1.0;
-      const color = currentTheme[colorIndex] || currentTheme[0];
-      const rgba: [number, number, number, number] = [color[0], color[1], color[2], alpha];
+      const color = currentTheme[colorIndex] || currentTheme[0]!;
+      const rgba: [number, number, number, number] = [color[0]!, color[1]!, color[2]!, alpha];
 
       let useVisual = false;
       if (activePiece) {
@@ -43,8 +44,8 @@ export function buildPlayfieldInstances(
           relY >= 0 &&
           relY < activePiece.blocks.length &&
           relX >= 0 &&
-          relX < activePiece.blocks[0].length &&
-          activePiece.blocks[relY][relX] !== 0 &&
+          relX < activePiece.blocks[0]!.length &&
+          activePiece.blocks[relY]![relX] !== 0 &&
           value > 0
         ) {
           useVisual = true;

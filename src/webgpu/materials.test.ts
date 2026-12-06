@@ -13,7 +13,7 @@ import { DEFAULT_AUTHORED_BLOCK_MATERIAL, validateAuthoredBlockMaterial } from '
 
 describe('Material System', () => {
   it('should have imageSampled material with valid properties', () => {
-    const mat = Materials.imageSampled;
+    const mat = Materials.imageSampled!;
     expect(mat.metallic).toBeGreaterThanOrEqual(0);
     expect(mat.metallic).toBeLessThanOrEqual(1);
     expect(mat.roughness).toBeGreaterThanOrEqual(0);
@@ -25,7 +25,7 @@ describe('Material System', () => {
 
   it('should expose only the imageSampled theme mapping', () => {
     expect(Object.keys(MaterialThemes)).toEqual(['imageSampled']);
-    expect(MaterialThemes.imageSampled.length).toBe(8);
+    expect(MaterialThemes.imageSampled!.length).toBe(8);
   });
 
   it('should return imageSampled for all piece lookups', () => {
@@ -45,7 +45,7 @@ describe('Material System', () => {
 
 describe('Material modifiers', () => {
   it('identity modifier leaves the authored material untouched', () => {
-    expect(applyMaterialModifier(MaterialModifiers.none)).toEqual({
+    expect(applyMaterialModifier(MaterialModifiers.none!)).toEqual({
       ...DEFAULT_AUTHORED_BLOCK_MATERIAL,
       name: `${DEFAULT_AUTHORED_BLOCK_MATERIAL.name} + Reference`,
     });
@@ -70,7 +70,7 @@ describe('Material modifiers', () => {
   });
 
   it('scales roughness and re-tints the frame rather than replacing the maps', () => {
-    const obsidian = applyMaterialModifier(MaterialModifiers.obsidian);
+    const obsidian = applyMaterialModifier(MaterialModifiers.obsidian!);
     expect(obsidian.gold.tint).toEqual([0.22, 0.22, 0.26]);
     expect(obsidian.roughness.metal).toBeGreaterThan(DEFAULT_AUTHORED_BLOCK_MATERIAL.roughness.metal);
     // The maps themselves are inherited: a variant is a delta, not a new pipeline.

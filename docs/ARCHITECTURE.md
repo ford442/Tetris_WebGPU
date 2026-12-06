@@ -66,7 +66,8 @@ src/
 │   └── format.ts / actions.ts / boardHash.ts  # .ttr format, REPLAY_ACTION masks, FNV-1a hashes
 ├── view/
 │   ├── IView.ts             # Shared view contract (all renderers)
-│   ├── createView.ts        # Factory + dynamic cpp import
+│   ├── createView.ts        # Factory + dynamic cpp import (disposes a WebGPU view whose boot failed)
+│   ├── canvasSizing.ts      # CanvasSizer: the one resize policy for all three renderers (see Canvas sizing)
 │   └── rendererPreference.ts
 ├── viewCpp/
 │   ├── EmscriptenView.ts    # C++ renderer IView adapter (opt-in)
@@ -76,7 +77,8 @@ src/
 │   ├── maskLabGate.ts       # Tiny always-loaded gate for ?masklab (imports nothing)
 │   ├── textureMaskLab.ts    # Mask/material authoring UI — lazy chunk, loaded only under ?masklab
 │   ├── textureMaskLabUi.ts  # Its static CSS/HTML strings
-│   └── materialDebugHotkey.ts # Shift+M material inspector
+│   ├── materialDebugHotkey.ts # Shift+M material inspector
+│   └── extremeCamera.ts     # Plain M: oblique debug camera (flag cached, persisted in localStorage)
 └── webgpu/                  # WebGPU rendering subsystem
     ├── shaders/             # WGSL shader modules (split by purpose)
     │   ├── index.ts         # Re-exports all shader functions
@@ -90,7 +92,10 @@ src/
     ├── gpuContext.ts        # Adapter/device acquisition + acquire diagnostics
     ├── uniformBlock.ts      # UniformBlock: byte layout DERIVED from the WGSL (webgpu-utils); named typed views; one upload
     ├── sceneUniforms.ts     # Scene (grid+particle), background, particle-compute and Fresnel blocks (derived from their WGSL)
-    ├── blockVertexPack.ts   # Packs one block's VertexUniforms into the batch buffer at the derived offsets
+    ├── blockInstances.ts    # Board / ghost / trail / squash / border -> per-instance records (shared/blockInstanceLayout.json)
+    ├── passes/boardPass.ts  # BoardPass: owns the block pipeline, layouts, instance buffers; two draws per frame
+    ├── viewLifecycle.ts     # releaseViewGpuResources (device-loss re-init) / disposeViewGpu (View.dispose)
+    ├── particles/upload.ts  # Staged particle emits -> one writeBuffer per contiguous slot run
     ├── pipelineChecked.ts   # create{Render,Compute}PipelineChecked: async creation that REJECTS (GpuPipelineError) on a bad shader
     ├── offscreenPresent.ts  # ?present=offscreen: last pass renders to a plain texture (E2E on SwiftShader, which cannot back a canvas)
     ├── gpuPassTimers.ts     # timestampWrites pass timers (regions: particleCompute, dissolveCompute, mainPass, postProcess, bloom)
@@ -262,11 +267,16 @@ backdrop is not scaled with it. `tests/e2e/layout.spec.ts` checks the HUD and dr
 - **Offscreen (tests only):** `?present=offscreen` renders the last pass into a plain texture instead of the canvas
   swap chain (`offscreenPresent.ts`; `view.presentTexture()`), and `view.captureFrame()` reads it. Headless SwiftShader
   cannot back a WebGPU canvas, so the E2E suite uses it for the TS renderer; the canvas stays blank. Never default.
+- **Canvas sizing** (`view/canvasSizing.ts`): every renderer (WebGPU, WebGL2, C++) sizes through one `CanvasSizer`:
+  CSS size from the window, device pixels from a ResizeObserver on `device-pixel-content-box` (exact backing size,
+  and DPR-only changes such as a monitor move re-size too), `window.devicePixelRatio` where that box is unsupported.
+  Listeners are named and removed by `dispose()`. The backing size always goes through `resolveBackingSize`.
 - **Resize** reuses `view.presentation.configuration` so acquisition and resize cannot drift; `?capture` adds `COPY_SRC`
   to it, and the C++ renderer receives the HDR choice as module options (see `cpp/README.md`).
 - **Features and limits:** `DESIRED_OPTIONAL_FEATURES` lists only features something reads
-  (`tests/gpu-limits.test.ts` greps for each). Required limits are the compute floor plus `maxBindGroups: 1`
-  (every shader binds `@group(0)` only — also grep-tested); `maxTextureDimension2D` is raised only if the
+  (`tests/gpu-limits.test.ts` greps for each). Required limits are the compute floor plus `maxBindGroups: 2`
+  (the block shader splits its bindings by update rate: `@group(0)` frame, `@group(1)` material; every other shader
+  binds `@group(0)` only — grep-tested: highest declared group + 1 == `maxBindGroups`); `maxTextureDimension2D` is raised only if the
   render-resolution policy could need more than 8192 on this screen. The probe reports requested / adapter / granted.
 - **Render resolution:** `renderResolution.ts` caps the backing store (DPR ≤ 2, per-quality pixel budget, device
   `maxTextureDimension2D`) for both the WebGPU and WebGL2 views, and a slow frame-time governor
@@ -366,7 +376,11 @@ rAF → accumulate dt → per SIM_TICK_MS: input phase → FrameStepper.advance(
 1. Background layer (video or procedural shader)
 2. Frosted glass backboard
 3. Backdrop capture — blit the scene so far into a fixed-size texture (`webgpu/backdropCapture.ts`) so the glass path can refract it in screen space; blocks cannot sample the target they render into
-4. Grid shader (blocks with texture atlas + lighting)
+4. Grid lines, then the board pass (`webgpu/passes/boardPass.ts`): every block — border, locked cells, active piece,
+   ghost, garbage telegraph, trails, lock squash, both versus boards — is one instance in a vertex buffer
+   (`stepMode: 'instance'`), drawn in **two** calls (border, boards) however full the board is. Per-instance record =
+   `shared/blockInstanceLayout.json` (position, colour, scale; the C++ `BlockInstance` is its prefix). Bind groups are
+   built once: `@group(0)` frame (view-projection, fragment uniforms, dissolve, Fresnel, backdrop), `@group(1)` material.
 5. Particle system (GPU compute + render)
 6. Luma chore — `downsample_2d` + `luma_histogram` over the composited frame, feeding the bloom threshold (`webgpu/gpuChores/`)
 7. Post-processing (bloom, lens distortion, shockwave, chromatic aberration, glitch)
@@ -390,7 +404,7 @@ npm run build            # Production build (Vite only)
 npm run build:all        # AS WASM + cpp + Vite
 npm run build:desktop    # Vite build with VITE_BASE=./ (Tauri shell; see Build base path)
 npm run test             # Run tests (Vitest)
-npm run typecheck        # tsc -b (src, tests, node/scripts, workers) + the noUncheckedIndexedAccess ratchet
+npm run typecheck        # tsc -b (src, tests, node/scripts, workers); src + workers with noUncheckedIndexedAccess
 npm run lint             # ESLint (src/tests/workers via typescript-eslint; scripts/ with a Node block)
 npm run asbuild:release  # Regenerate assembly/bot/generated.ts, then compile AssemblyScript → public/release.wasm
 npm run bot:generate     # Rewrite assembly/bot/generated.ts from shared/*.json (-- --check = fail if stale)
@@ -404,7 +418,7 @@ npm run cpp:size         # wasm/js size report (-- --base origin/main for a delt
 npm run cpp:debug        # Debug Emscripten build
 npm run material:validate # Validate public/block-material.json + authored maps
 npm run wgsl:validate    # Compile every WGSL module with Tint (Dawn Node, software Vulkan); file:line on error
-npm run test:gpu         # WGSL compile, compute parity, uniform layouts, pass timers, checked pipelines (TETRIS_REQUIRE_GPU=1 to forbid skipping)
+npm run test:gpu         # WGSL compile, compute parity, uniform layouts, pass timers, checked pipelines, board pass, bloom chain cache (TETRIS_REQUIRE_GPU=1 to forbid skipping)
 npm run build && npm run e2e   # Playwright: boot policy, playability, deterministic-frame goldens (UPDATE_GOLDENS=1 to rewrite)
 ```
 
@@ -445,11 +459,10 @@ One `tsc -b` checks everything CI cares about — there is no unchecked corner o
 | `tsconfig.json` | Solution root: `files: []` + `references` to the four projects below |
 | `tsconfig.base.json` | Shared options: `strict`, `moduleResolution: "Bundler"`, `noImplicitOverride`, `noUnused*`, `noImplicitReturns`, `isolatedModules` |
 | `tsconfig.project.json` | Composite + declaration-only settings; output lives in `node_modules/.cache/tsc/` (nothing is emitted into the tree) |
-| `tsconfig.src.json` | `src/`, `index.ts` |
+| `tsconfig.src.json` | `src/`, `index.ts`, with `noUncheckedIndexedAccess` on (the former `tsconfig.index-access.json` ratchet reached the whole app and was folded in; `tsconfig.workers.json` has it too). `tests/` (~195 sites) and `scripts/` (~90) are the remaining candidates |
 | `tsconfig.tests.json` | `tests/` (references src + node) |
 | `tsconfig.node.json` | `vite.config.ts`, `vitest.config.ts`, and `scripts/**/*.{mjs,cjs}` with `checkJs` (annotate new scripts with JSDoc; `noImplicitAny` is off there for the legacy ones) |
 | `tsconfig.workers.json` | `workers/` (Cloudflare globals declared in `workers/cloudflare.d.ts`) |
-| `tsconfig.index-access.json` | **Ratchet** for `noUncheckedIndexedAccess`: the listed directories (and what they import) are checked with the flag on. Add a directory once it is clean; never remove one. Still to migrate: `src/webgpu`, `src/view`, `src/viewCpp`, `src/viewWebGL2`, `src/dev`, `index.ts` |
 | `tsconfig.eslint.json` | The single program typed-lint uses |
 
 - **Escape hatches are ratcheted:** `tests/ts-escape-hatches.test.ts` counts `as any` / `@ts-ignore` / `@ts-expect-error` under `src/`. The count may only go down — lower `BASELINE` in the same PR when you remove one; raising it needs a justification in review.
@@ -504,11 +517,13 @@ protocol or a static server at any prefix. `npm run preview` after a default bui
 ## Known hazards
 
 - **WebGPU resource management** (`viewWebGPU.ts` + `webgpu/`): no wrapper engine — `GPUDevice`, buffers, bind groups and pipelines are managed by hand. The `View` constructor starts async init (`preRender`); the render loop guards `!this.device`, but calling view methods from the controller before init completes can crash if unguarded.
+  Ownership: pass objects (`BoardPass`, `BloomSystem`, `BackdropCapture`, the chore runner, pass timers, capture) destroy their own resources; plain textures/buffers on the view die with their device. Device-loss recovery releases the pass objects, reuses the single `PerfOverlay`, skips frames until it finishes, and the device registry destroys the replaced device. `View.dispose()` (and the WebGL2 / C++ views' `dispose()`) tears everything down.
+  No bind group, descriptor or typed array is created per frame on the steady-state path (bloom chain, frosted glass, luma scan, board pass all cache theirs and rebuild on resize); the one exception is the video background's `GPUExternalTexture` bind group, which WebGPU requires per frame.
 - **Input timing:** rules run on the fixed sim clock (see *Sim clock*); key state comes from DOM events and every mutation must go through `FrameStepper.press()` — a direct `game.movePieceLeft()` from the controller would not be recorded and breaks replay/lockstep parity.
 - **Shared WASM boards:** every `Game` on the same `wasmBoardId` shares one 200-byte collision buffer. Never interleave ticks of two board-0 `Game`s (tests run them one after the other).
 - **Rotation kicks:** legacy rules intentionally skip kick indices 1 and 3; current rules try all five in order. Never change either version in place: recorded replays depend on them.
 - **Video background:** relies on DOM layering (`z-index`) behind the transparent canvas; large aspect-ratio changes can drift the portal alignment.
-- **Block bind groups** are rebuilt per frame in some paths, which pressures the browser's resource tracker.
+- **Versus on WebGL2** draws board A only: the WebGL2 view carries `splitScreen` (so `VersusController` can start a match) but has no `renderDualScreen`.
 - **Ghost-column UV math** in `viewUniforms.ts` assumes a 35° FOV and camera z 75 while the camera is built with 42° (`viewPipelines.ts`), so the background shader's ghost lane is not aligned with the active piece. Pre-existing; fixing it changes the look (and the `goldens/webgpu` frame).
 
 ## CI & deployment
@@ -554,4 +569,8 @@ Tests live in `tests/` (a few are co-located, e.g. `src/webgpu/materials.test.ts
 - `bot-shared-data.test.ts` / `bot-performance.test.ts` — shared JSON + generated file contract; decision budget (<2 ms median at depth 2) and wasm size guard
 - `tests/e2e/cpu-opponent.spec.ts` — the production Worker + wasm under the `/tetris-webgpu/` base, CPU moves pieces on a live board, H overlay
 - `ts-escape-hatches.test.ts` — `as any` / `@ts-ignore` ratchet + the typecheck-surface wiring
+- `block-instances.test.ts` / `board-pass-dawn.test.ts` — instance records (vs the C++ layout and the old model matrices) and the board pass on a device: validation clean, draw calls constant (2) from empty to full, versus included
+- `bloom-chain-cache-dawn.test.ts` / `particle-upload.test.ts` — bloom bind groups built once per input/resize; particle uploads batched per contiguous run
+- `canvas-sizing.test.ts` / `extreme-camera.test.ts` — the shared ResizeObserver policy (exact device pixels, DPR-only changes, removable listeners) and the cached debug-camera flag
+- `tests/e2e/lifecycle.spec.ts` — forcing device loss twice recovers each time with one perf overlay and one live device
 - `vite-base.test.ts` — `VITE_BASE` resolution

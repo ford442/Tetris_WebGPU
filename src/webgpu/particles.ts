@@ -73,7 +73,7 @@ export class ParticleSystem extends ParticleEmitter {
         const baseScale = 0.28; // JUICE: larger base for chunkier plasma shards
 
         for (let i = 0; i < clearedCols.length; i++) {
-            const col = clearedCols[i];
+            const col = clearedCols[i]!;
             const worldX = col * 2.2; // match world scaling used elsewhere in onLineClear
 
             // Determine color for this shard (prefer exact block color from the cleared row)
@@ -81,17 +81,17 @@ export class ParticleSystem extends ParticleEmitter {
             // Find color for this (row, col) regardless of whether blockColors is dense by row Y or a list
             let blockVal = 0;
             if (blockColors) {
-              if (blockColors[row] && blockColors[row][col] > 0) {
-                blockVal = blockColors[row][col];
+              if (blockColors[row] && blockColors[row]![col]! > 0) {
+                blockVal = blockColors[row]![col]!;
               } else {
                 // try linear search in case snapshot was passed as list of row arrays
                 for (let r = 0; r < blockColors.length; r++) {
-                  if (blockColors[r] && blockColors[r][col] > 0) { blockVal = blockColors[r][col]; break; }
+                  if (blockColors[r] && blockColors[r]![col]! > 0) { blockVal = blockColors[r]![col]!; break; }
                 }
               }
             }
             if (blockVal > 0) {
-                color = themeColors && themeColors[blockVal] ? [...themeColors[blockVal], 1.0] : [0.8, 0.6, 0.2, 1.0];
+                color = themeColors && themeColors[blockVal] ? [...themeColors[blockVal]!, 1.0] : [0.8, 0.6, 0.2, 1.0];
             } else {
                 // varied plausible color for the "block that was there"
                 const idx = ((row * 7) + col) % 7 + 1;
@@ -202,7 +202,7 @@ export class ParticleSystem extends ParticleEmitter {
                 const life = 0.85 + this.rand(-0.15, 0.2);
 
                 // Theme color with good alpha for glow (preserve if 4 components passed)
-                const a = (themeColor.length > 3 ? themeColor[3] : 0.9);
+                const a = (themeColor.length > 3 ? themeColor[3]! : 0.9);
                 const col: number[] = [
                     themeColor[0] || 0.8,
                     themeColor[1] || 0.8,
@@ -302,7 +302,7 @@ export class ParticleSystem extends ParticleEmitter {
         ];
 
         for (let i = 0; i < targets.length; i++) {
-            const t = targets[i];
+            const t = targets[i]!;
             // Start well below the letter area (upward drift into formation)
             const sx = t.x + this.rand(-2.8, 2.8);
             const sy = cy + 9.5 + this.rand(-1.2, 1.8); // below center
@@ -341,7 +341,7 @@ export class ParticleSystem extends ParticleEmitter {
         const baseCol = color || [1, 0.9, 0.6, 1];
 
         for (let i = 0; i < targets.length; i++) {
-            const t = targets[i];
+            const t = targets[i]!;
             // 1-2 particles per pixel for the scatter
             for (let k = 0; k < 2; k++) {
                 const angle = Math.random() * Math.PI * 2;

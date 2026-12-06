@@ -1,9 +1,11 @@
 {
-  // The app: src/ plus the index.ts entry point.
+  // The app: src/ plus the index.ts entry point. `noUncheckedIndexedAccess` is on for all of it
+  // (the former tsconfig.index-access.json ratchet reached the whole tree and was folded in here).
   "extends": "./tsconfig.project.json",
   "compilerOptions": {
     "outDir": "./node_modules/.cache/tsc/src",
     "tsBuildInfoFile": "./node_modules/.cache/tsc/src.tsbuildinfo",
+    "noUncheckedIndexedAccess": true,
     "types": ["@webgpu/types", "vite/client"]
   },
   "include": ["src", "index.ts", "shared/*.json"]

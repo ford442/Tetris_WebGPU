@@ -77,7 +77,7 @@ export class JellyfishParticleSystem {
         const vz = this.rand(-0.3, 0.3);
         
         const colorIdx = Math.floor(this.rand(0, this.jellyfishColors.length));
-        const baseColor = this.jellyfishColors[colorIdx];
+        const baseColor = this.jellyfishColors[colorIdx]!;
         
         const jellyfish: JellyfishParticle = {
             position: new Float32Array([x, y, z]),
@@ -154,29 +154,29 @@ export class JellyfishParticleSystem {
         
         // Update each jellyfish
         for (let i = this.jellyfish.length - 1; i >= 0; i--) {
-            const j = this.jellyfish[i];
+            const j = this.jellyfish[i]!;
             
             // Wandering drift motion
             const driftX = Math.sin(time * 0.5 + j.driftOffset) * 0.02;
             const driftZ = Math.cos(time * 0.3 + j.driftOffset) * 0.01;
             
-            j.velocity[0] += driftX;
-            j.velocity[2] += driftZ;
+            j.velocity[0]! += driftX;
+            j.velocity[2]! += driftZ;
             
             // Scatter force from clears
             if (this.scatterActive) {
-                j.velocity[1] += this.scatterForce * 0.1; // Push up
-                j.velocity[0] += (Math.random() - 0.5) * this.scatterForce * 0.05;
+                j.velocity[1]! += this.scatterForce * 0.1; // Push up
+                j.velocity[0]! += (Math.random() - 0.5) * this.scatterForce * 0.05;
             }
             
             // Apply velocity
-            j.position[0] += j.velocity[0] * dt;
-            j.position[1] += j.velocity[1] * dt;
-            j.position[2] += j.velocity[2] * dt;
+            j.position[0]! += j.velocity[0]! * dt;
+            j.position[1]! += j.velocity[1]! * dt;
+            j.position[2]! += j.velocity[2]! * dt;
             
             // Dampen horizontal velocity
-            j.velocity[0] *= 0.98;
-            j.velocity[2] *= 0.98;
+            j.velocity[0]! *= 0.98;
+            j.velocity[2]! *= 0.98;
             
             // Update pulse phase for tentacle animation
             j.pulsePhase += dt * (2.0 + this.pulseIntensity * 4.0);
@@ -189,7 +189,7 @@ export class JellyfishParticleSystem {
             }
             
             // Remove if too high
-            if (j.position[1] > 20) {
+            if (j.position[1]! > 20) {
                 this.jellyfish.splice(i, 1);
             }
         }
@@ -201,26 +201,26 @@ export class JellyfishParticleSystem {
     getParticleData(): Float32Array {
         // 16 floats per particle (64 bytes)
         for (let i = 0; i < this.jellyfish.length; i++) {
-            const j = this.jellyfish[i];
+            const j = this.jellyfish[i]!;
             const offset = i * 16;
             
             // Position
-            this._particleData[offset + 0] = j.position[0];
-            this._particleData[offset + 1] = j.position[1];
-            this._particleData[offset + 2] = j.position[2];
+            this._particleData[offset + 0] = j.position[0]!;
+            this._particleData[offset + 1] = j.position[1]!;
+            this._particleData[offset + 2] = j.position[2]!;
             this._particleData[offset + 3] = 0;
             
             // Velocity + pulse phase packed
-            this._particleData[offset + 4] = j.velocity[0];
-            this._particleData[offset + 5] = j.velocity[1];
-            this._particleData[offset + 6] = j.velocity[2];
+            this._particleData[offset + 4] = j.velocity[0]!;
+            this._particleData[offset + 5] = j.velocity[1]!;
+            this._particleData[offset + 6] = j.velocity[2]!;
             this._particleData[offset + 7] = j.pulsePhase;
             
             // Color
-            this._particleData[offset + 8] = j.color[0];
-            this._particleData[offset + 9] = j.color[1];
-            this._particleData[offset + 10] = j.color[2];
-            this._particleData[offset + 11] = j.color[3];
+            this._particleData[offset + 8] = j.color[0]!;
+            this._particleData[offset + 9] = j.color[1]!;
+            this._particleData[offset + 10] = j.color[2]!;
+            this._particleData[offset + 11] = j.color[3]!;
             
             // Scale, life, and extras
             this._particleData[offset + 12] = j.scale;
@@ -236,18 +236,18 @@ export class JellyfishParticleSystem {
         if (this.pendingUploadCount >= this.pendingUploadIndices.length) return;
         
         const offset = this.pendingUploadCount * 16;
-        this.pendingUploads[offset + 0] = jellyfish.position[0];
-        this.pendingUploads[offset + 1] = jellyfish.position[1];
-        this.pendingUploads[offset + 2] = jellyfish.position[2];
+        this.pendingUploads[offset + 0] = jellyfish.position[0]!;
+        this.pendingUploads[offset + 1] = jellyfish.position[1]!;
+        this.pendingUploads[offset + 2] = jellyfish.position[2]!;
         this.pendingUploads[offset + 3] = 0;
-        this.pendingUploads[offset + 4] = jellyfish.velocity[0];
-        this.pendingUploads[offset + 5] = jellyfish.velocity[1];
-        this.pendingUploads[offset + 6] = jellyfish.velocity[2];
+        this.pendingUploads[offset + 4] = jellyfish.velocity[0]!;
+        this.pendingUploads[offset + 5] = jellyfish.velocity[1]!;
+        this.pendingUploads[offset + 6] = jellyfish.velocity[2]!;
         this.pendingUploads[offset + 7] = jellyfish.pulsePhase;
-        this.pendingUploads[offset + 8] = jellyfish.color[0];
-        this.pendingUploads[offset + 9] = jellyfish.color[1];
-        this.pendingUploads[offset + 10] = jellyfish.color[2];
-        this.pendingUploads[offset + 11] = jellyfish.color[3];
+        this.pendingUploads[offset + 8] = jellyfish.color[0]!;
+        this.pendingUploads[offset + 9] = jellyfish.color[1]!;
+        this.pendingUploads[offset + 10] = jellyfish.color[2]!;
+        this.pendingUploads[offset + 11] = jellyfish.color[3]!;
         this.pendingUploads[offset + 12] = jellyfish.scale;
         this.pendingUploads[offset + 13] = jellyfish.life;
         this.pendingUploads[offset + 14] = 1.0;

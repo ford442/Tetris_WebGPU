@@ -25,9 +25,9 @@ export class BackgroundRenderer {
   /** The three gradient stops. CPU-side only: the frame's single upload carries them to the GPU. */
   setThemeColors(backgroundColors: [number, number, number][]) {
     const { color1, color2, color3 } = this.view.backgroundUniforms.views;
-    color1.set(backgroundColors[0]);
-    color2.set(backgroundColors[1]);
-    color3.set(backgroundColors[2]);
+    color1.set(backgroundColors[0]!);
+    color2.set(backgroundColors[1]!);
+    color3.set(backgroundColors[2]!);
   }
 
   draw(passEncoder: GPURenderPassEncoder, isVideoPlaying: boolean, videoTexture: GPUExternalTexture | null) {

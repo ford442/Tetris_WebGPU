@@ -377,10 +377,11 @@ export class BloomSystem implements BloomSystemScratch {
     ];
     
     for (let i = 0; i < BLOOM_MIP_LEVELS; i++) {
+      const mip = mipSizes[i]!;
       // Main bloom texture for this mip level
       const texture = this.device.createTexture({
         label: `Bloom Texture Mip ${i}`,
-        size: [mipSizes[i].w, mipSizes[i].h, 1],
+        size: [mip.w, mip.h, 1],
         format: 'rgba16float',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
       });
@@ -391,7 +392,7 @@ export class BloomSystem implements BloomSystemScratch {
       // Temporary texture for blur ping-pong
       const tempTexture = this.device.createTexture({
         label: `Bloom Temp Texture Mip ${i}`,
-        size: [mipSizes[i].w, mipSizes[i].h, 1],
+        size: [mip.w, mip.h, 1],
         format: 'rgba16float',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
       });
@@ -467,13 +468,14 @@ export class BloomSystem implements BloomSystemScratch {
     
     for (let i = 0; i < BLOOM_MIP_LEVELS; i++) {
       if(!this._blurData) this._blurData = new Float32Array(4);
+      const mip = mipSizes[i]!;
       this._blurData.set([
-        1.0 / mipSizes[i].w,
-        1.0 / mipSizes[i].h,
+        1.0 / mip.w,
+        1.0 / mip.h,
         i,
         0.0  // padding
       ]);
-      this.device.queue.writeBuffer(this.blurUniformBuffers[i], 0, this._blurData);
+      this.device.queue.writeBuffer(this.blurUniformBuffers[i]!, 0, this._blurData);
     }
     
     // Upsample uniforms: scatter, intensity, clamp, mipLevel
@@ -485,7 +487,7 @@ export class BloomSystem implements BloomSystemScratch {
         this.params.clamp,
         i
       ]);
-      this.device.queue.writeBuffer(this.upsampleUniformBuffers[i], 0, this._upsampleData);
+      this.device.queue.writeBuffer(this.upsampleUniformBuffers[i]!, 0, this._upsampleData);
     }
     
     // Composite uniforms: intensity, clamp, hdrPeak (0 under SDR), padding

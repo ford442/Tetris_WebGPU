@@ -143,7 +143,7 @@ export function onLineClear(view: ViewEventHost, lines: number[], tSpin: TSpinRe
     // Trigger Black Hole on Tetris or huge clears
     if (lines.length >= 4) {
       // Epicenter is the middle of the cleared lines
-      const midY = lines[Math.floor(lines.length / 2)] * -2.2;
+      const midY = lines[Math.floor(lines.length / 2)]! * -2.2;
       const uvY = (Math.abs(midY) + 2.2) / 44.0;
       view.visualEffects.triggerBlackHole([0.5, uvY]);
     }
@@ -276,7 +276,7 @@ export function onLineClear(view: ViewEventHost, lines: number[], tSpin: TSpinRe
       const playfield = view.state.playfield;
       for (const y of lines) {
         if (y >= 0 && y < playfield.length) {
-          snapshot.push([...playfield[y]]);
+          snapshot.push([...playfield[y]!]);
         } else {
           snapshot.push([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         }
@@ -599,9 +599,9 @@ export function renderMainScreen(view: ViewEventHost, state: GameState): void {
     const hexToRgb = (hex: string) => {
       const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
       return result ? [
-        parseInt(result[1], 16) / 255,
-        parseInt(result[2], 16) / 255,
-        parseInt(result[3], 16) / 255,
+        parseInt(result[1]!, 16) / 255,
+        parseInt(result[2]!, 16) / 255,
+        parseInt(result[3]!, 16) / 255,
         1.0
       ] : [1.0, 1.0, 1.0, 1.0];
     };
@@ -768,9 +768,9 @@ function parseLeaderboardDisplay(display: string | null, metric: 'score' | 'time
   if (metric === 'time') {
     const parts = display.split(':');
     if (parts.length !== 2) return 0;
-    const min = parseInt(parts[0], 10) || 0;
-    const secParts = parts[1].split('.');
-    const sec = parseInt(secParts[0], 10) || 0;
+    const min = parseInt(parts[0]!, 10) || 0;
+    const secParts = parts[1]!.split('.');
+    const sec = parseInt(secParts[0]!, 10) || 0;
     const cs = parseInt(secParts[1] || '0', 10) || 0;
     return ((min * 60) + sec) * 1000 + cs * 10;
   }

@@ -19,12 +19,12 @@ function pieceRgb(index: number, theme: ThemeColors): [number, number, number] {
   const themeColor = theme[abs];
   if (themeColor && themeColor.length >= 3) {
     return [
-      Math.round(themeColor[0] * 255),
-      Math.round(themeColor[1] * 255),
-      Math.round(themeColor[2] * 255),
+      Math.round(themeColor[0]! * 255),
+      Math.round(themeColor[1]! * 255),
+      Math.round(themeColor[2]! * 255),
     ];
   }
-  return PIECE_RGB[abs] ?? PIECE_RGB[0];
+  return PIECE_RGB[abs] ?? PIECE_RGB[0]!;
 }
 
 /** Draw the projected playfield grid (locked, ghost, active piece). */

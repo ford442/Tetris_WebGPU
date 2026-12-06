@@ -57,12 +57,12 @@ export function updateFrameUniforms(view: WebGPUViewHost, dt: number, time: numb
   compute.deltaTime[0] = dt;
   compute.time[0] = time;
   compute.shockwaveTimer[0] = swTimer;
-  compute.shockwaveCenter[0] = swCenter[0];
-  compute.shockwaveCenter[1] = swCenter[1];
-  compute.shockwaveParams[0] = swParams[0];
-  compute.shockwaveParams[1] = swParams[1];
-  compute.shockwaveParams[2] = swParams[2];
-  compute.shockwaveParams[3] = swParams[3];
+  compute.shockwaveCenter[0] = swCenter[0]!;
+  compute.shockwaveCenter[1] = swCenter[1]!;
+  compute.shockwaveParams[0] = swParams[0]!;
+  compute.shockwaveParams[1] = swParams[1]!;
+  compute.shockwaveParams[2] = swParams[2]!;
+  compute.shockwaveParams[3] = swParams[3]!;
 
   const commandEncoder = device.createCommandEncoder();
 
@@ -76,7 +76,7 @@ export function updateFrameUniforms(view: WebGPUViewHost, dt: number, time: numb
   // ---- Ghost piece column, in world space and in background UV space ---------------------------
   let ghostX = -100.0, ghostWidth = 0.0, ghostUVX = -1.0, ghostUVW = 0.0;
   if (view.state?.activePiece) {
-    const widthInBlocks = view.state.activePiece.blocks[0].length;
+    const widthInBlocks = view.state.activePiece.blocks[0]!.length;
     const gridCenterX   = view.state.activePiece.x + widthInBlocks / 2.0;
     ghostX     = gridCenterX * BLOCK_WORLD_SIZE;
     ghostWidth = widthInBlocks * BLOCK_WORLD_SIZE;

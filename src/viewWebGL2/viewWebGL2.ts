@@ -55,6 +55,15 @@ export default class ViewWebGL2 implements IView, ViewEventHost {
   canvasWebGPU: HTMLCanvasElement;
   currentTheme: ThemeColors = themes.imageSampled;
   state: GameState = createEmptyGameState();
+  /**
+   * Versus split-screen state. VersusController writes it on whatever view it was given; this
+   * renderer draws board A only, but must carry the field so starting a versus match cannot throw.
+   */
+  splitScreen: { active: boolean; stateB: GameState | null; previousActivePieceB: Piece | null } = {
+    active: false,
+    stateB: null,
+    previousActivePieceB: null,
+  };
   visualEffects: VisualEffects;
   reactiveVideoBackground: ReactiveVideoBackground;
   particleSystem = noopParticleSystem;

@@ -700,7 +700,8 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   syncBoardToGPU(playfield: Int8Array) {
     if (!this.device || !this.boardBuffer) return;
     for (let i = 0; i < 200; i++) {
-      this._boardSyncScratch[i] = playfield[i] > 0 ? playfield[i] : 0;
+      const cell = playfield[i] ?? 0; // a short array reads as empty cells (Int32Array stores 0 for undefined)
+      this._boardSyncScratch[i] = cell > 0 ? cell : 0;
     }
     this.device.queue.writeBuffer(this.boardBuffer, 0, this._boardSyncScratch);
   }

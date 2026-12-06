@@ -25,7 +25,7 @@ export class RingBuffer {
     if (this.count === 0) return 0;
     let sum = 0;
     for (let i = 0; i < this.count; i++) {
-      sum += this.data[i];
+      sum += this.data[i]!;
     }
     return sum / this.count;
   }
@@ -34,10 +34,10 @@ export class RingBuffer {
   ema(alpha: number): number {
     if (this.count === 0) return 0;
     const start = this.count < this.capacity ? 0 : this.head;
-    let value = this.data[start];
+    let value = this.data[start]!;
     for (let i = 1; i < this.count; i++) {
       const idx = (start + i) % this.capacity;
-      value = value * (1 - alpha) + this.data[idx] * alpha;
+      value = value * (1 - alpha) + this.data[idx]! * alpha;
     }
     return value;
   }
