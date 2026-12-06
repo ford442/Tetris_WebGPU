@@ -8,6 +8,10 @@ export interface RunStatsSnapshot {
   rotations: number;
   hardDrops: number;
   finesseFaults: number;
+  /** Logical key / button presses (auto-repeat excluded). */
+  keyPresses: number;
+  /** Presses per placed piece — lower is more efficient. 0 before the first piece. */
+  keysPerPiece: number;
   peakCombo: number;
   peakB2BChain: number;
   elapsedMs: number;
@@ -21,6 +25,7 @@ export class RunStats {
   rotations = 0;
   hardDrops = 0;
   finesseFaults = 0;
+  keyPresses = 0;
   peakCombo = 0;
   peakB2BChain = 0;
   private b2bChain = 0;
@@ -32,6 +37,7 @@ export class RunStats {
     this.rotations = 0;
     this.hardDrops = 0;
     this.finesseFaults = 0;
+    this.keyPresses = 0;
     this.peakCombo = 0;
     this.peakB2BChain = 0;
     this.b2bChain = 0;
@@ -52,6 +58,11 @@ export class RunStats {
 
   recordHardDrop(): void {
     this.hardDrops++;
+  }
+
+  /** One physical press of a bound control (a held direction's auto-repeat is not a press). */
+  recordKeyPress(): void {
+    this.keyPresses++;
   }
 
   /** Inputs that did not change board state (failed move/rotate). */
@@ -84,6 +95,8 @@ export class RunStats {
       rotations: this.rotations,
       hardDrops: this.hardDrops,
       finesseFaults: this.finesseFaults,
+      keyPresses: this.keyPresses,
+      keysPerPiece: this.piecesPlaced > 0 ? this.keyPresses / this.piecesPlaced : 0,
       peakCombo: this.peakCombo,
       peakB2BChain: this.peakB2BChain,
       elapsedMs,

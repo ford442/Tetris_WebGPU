@@ -18,6 +18,7 @@ import { getWebgpuProbe } from '../webgpu/bootProbe.js';
 import { describeHdrStatus } from '../webgpu/presentation.js';
 import type { ColorPaletteId } from '../a11y/colorPalettes.js';
 import type { ReducedMotionPref } from '../a11y/accessibility.js';
+import type { ControlSettings } from '../input/controlSettings.js';
 
 type SettingsView = IView & {
   applyGameSettings?(settings: GameSettings): void;
@@ -61,6 +62,8 @@ export interface SettingsUIHandle {
   settings: GameSettings;
   syncControls(): void;
   applyCurrent(): void;
+  /** Persist new input settings (bindings / handling / gamepad) without touching the graphics ones. */
+  setControls(controls: ControlSettings): void;
 }
 
 export function initSettingsUI(view: SettingsView): SettingsUIHandle {
@@ -219,5 +222,9 @@ export function initSettingsUI(view: SettingsView): SettingsUIHandle {
     get settings() { return settings; },
     syncControls,
     applyCurrent,
+    setControls(controls: ControlSettings): void {
+      settings = { ...settings, controls };
+      saveGameSettings(settings);
+    },
   };
 }

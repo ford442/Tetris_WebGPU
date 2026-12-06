@@ -13,6 +13,11 @@ import { GHOST_CONFIG, NEXT_QUEUE_CONFIG } from './gameConfig.js';
 import type { ColorPaletteId } from '../a11y/colorPalettes.js';
 import { parseColorPaletteId } from '../a11y/colorPalettes.js';
 import type { ReducedMotionPref } from '../a11y/accessibility.js';
+import {
+  defaultControlSettings,
+  parseControlSettings,
+  type ControlSettings,
+} from '../input/controlSettings.js';
 
 export type { QualityPreset } from './renderConfig.js';
 
@@ -20,8 +25,14 @@ export type GpuPowerPreference = 'auto' | 'high-performance' | 'low-power';
 
 export type SettingsQuality = QualityPreset | 'custom';
 
+/**
+ * Schema version of the persisted settings. 1 → 2 added `controls` (bindings, handling, gamepad);
+ * {@link migrateSettings} upgrades older blobs, and a blob from a newer build is read best-effort.
+ */
+export const SETTINGS_VERSION = 2;
+
 export interface GameSettings {
-  version: 1;
+  version: typeof SETTINGS_VERSION;
   quality: SettingsQuality;
   renderScale: number;
   bloom: boolean;
@@ -58,6 +69,8 @@ export interface GameSettings {
   lockQuality: boolean;
   /** Show GPU/frame perf overlay (also enabled via <code>?perf=1</code>). */
   showPerfOverlay: boolean;
+  /** Key bindings, handling (DAS/ARR/…), gamepad and input-display options. */
+  controls: ControlSettings;
 }
 
 export const SETTINGS_STORAGE_KEY = 'tetris_settings';
@@ -87,7 +100,7 @@ export function inferQualityFromToggles(settings: Pick<GameSettings,
       ...createDefaultSettings(),
       ...settings,
       quality: preset,
-      version: 1,
+      version: SETTINGS_VERSION,
       reactiveVideo: false,
       glitch: false,
       gpuPower: 'auto',
@@ -115,7 +128,7 @@ export function settingsFromPreset(
 ): GameSettings {
   const p: QualityPresetValues = QUALITY_PRESET_VALUES[preset];
   return {
-    version: 1,
+    version: SETTINGS_VERSION,
     quality: preset,
     renderScale: p.renderScale,
     bloom: p.bloom,
@@ -138,6 +151,7 @@ export function settingsFromPreset(
     adaptiveQuality: true,
     lockQuality: false,
     showPerfOverlay: false,
+    controls: defaultControlSettings(),
   };
 }
 
@@ -172,11 +186,23 @@ function parseReducedMotion(value: unknown, fallback: ReducedMotionPref): Reduce
   return fallback;
 }
 
+/**
+ * Bring a stored settings blob up to {@link SETTINGS_VERSION}. v1 → v2 adds `controls`, which v1
+ * never wrote, so an upgrading player keeps every existing setting and gets the default controls.
+ */
+export function migrateSettings(raw: Record<string, unknown>): Record<string, unknown> {
+  const version = typeof raw.version === 'number' ? raw.version : 1;
+  if (version >= SETTINGS_VERSION) return raw;
+  const migrated: Record<string, unknown> = { ...raw, version: SETTINGS_VERSION };
+  if (!('controls' in migrated)) migrated.controls = defaultControlSettings();
+  return migrated;
+}
+
 /** Parse raw JSON from localStorage into validated GameSettings. */
 export function parseGameSettings(raw: unknown, fallback: GameSettings = createDefaultSettings()): GameSettings {
   if (!raw || typeof raw !== 'object') return { ...fallback };
 
-  const o = raw as Record<string, unknown>;
+  const o = migrateSettings(raw as Record<string, unknown>);
   const quality = parseQuality(o.quality);
   const base = quality !== 'custom'
     ? settingsFromPreset(quality as QualityPreset, {
@@ -188,7 +214,7 @@ export function parseGameSettings(raw: unknown, fallback: GameSettings = createD
     : { ...fallback };
 
   const settings: GameSettings = {
-    version: 1,
+    version: SETTINGS_VERSION,
     quality,
     renderScale: parseNumber(o.renderScale, base.renderScale),
     bloom: parseBool(o.bloom, base.bloom),
@@ -216,6 +242,7 @@ export function parseGameSettings(raw: unknown, fallback: GameSettings = createD
     adaptiveQuality: parseBool(o.adaptiveQuality, fallback.adaptiveQuality),
     lockQuality: parseBool(o.lockQuality, fallback.lockQuality),
     showPerfOverlay: parseBool(o.showPerfOverlay, fallback.showPerfOverlay),
+    controls: parseControlSettings(o.controls, fallback.controls),
   };
 
   if (settings.quality === 'custom') {
@@ -269,7 +296,8 @@ export function applyQualityPreset(
     gpuPower: current.gpuPower,
     hdrOutput: current.hdrOutput,
   });
-  return next;
+  // A graphics preset must not touch how the game is controlled.
+  return { ...next, controls: current.controls };
 }
 
 /** WebGPU adapter request option (omit for auto). */

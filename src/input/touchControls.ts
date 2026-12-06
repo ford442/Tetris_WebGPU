@@ -34,12 +34,17 @@ export class TouchControls {
   private repeatTimer: ReturnType<typeof setInterval> | null = null;
   private swipeStart: { x: number; y: number } | null = null;
 
+  /** Live DAS/ARR for the on-screen d-pad's own repeat (the player's handling settings). */
+  private readonly repeatTiming: () => { das: number; arr: number };
+
   constructor(
     onAction: (action: TouchAction) => void,
     config: Partial<TouchControlConfig> = {},
     onFirstTouch?: () => void,
+    repeatTiming: () => { das: number; arr: number } = () => ({ das: INPUT_CONFIG.DAS, arr: INPUT_CONFIG.ARR }),
   ) {
     this.onAction = onAction;
+    this.repeatTiming = repeatTiming;
     this.onFirstTouch = onFirstTouch;
     this.config = {
       enabled: true,
@@ -217,7 +222,7 @@ export class TouchControls {
 
   private startRepeat(action: TouchAction): void {
     this.stopRepeat();
-    this.repeatTimer = setInterval(() => this.fire(action, 4), INPUT_CONFIG.ARR || 16);
+    this.repeatTimer = setInterval(() => this.fire(action, 4), this.repeatTiming().arr || 16);
   }
 
   private attachEventListeners(): void {
@@ -234,7 +239,7 @@ export class TouchControls {
       const press = () => {
         this.fire(action, haptic);
         if (repeat && (action === 'left' || action === 'right' || action === 'down')) {
-          setTimeout(() => this.startRepeat(action), INPUT_CONFIG.DAS);
+          setTimeout(() => this.startRepeat(action), this.repeatTiming().das);
         }
       };
 

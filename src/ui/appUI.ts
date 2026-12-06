@@ -139,8 +139,11 @@ export function createAppUI(container: HTMLElement): AppUIRefs {
       <div class="pause-buttons">
         <button id="resume-button" class="pause-btn pause-btn-primary">RESUME</button>
         <button id="restart-button" class="pause-btn">RESTART</button>
+        <button id="menu-button" class="pause-btn" aria-describedby="menu-button-hint">MODE / MENU</button>
       </div>
       
+      <p id="menu-button-hint" class="settings-hint">MODE / MENU closes this panel and focuses the game-mode picker, so a keyboard or gamepad can switch mode and press START (e.g. Local 2P).</p>
+
       <div class="pause-volume-section">
         <h3>AUDIO</h3>
         <div class="pause-volume-controls">
@@ -242,6 +245,12 @@ export function createAppUI(container: HTMLElement): AppUIRefs {
         </div>
       </div>
 
+      <!-- Input: rebinding, handling, gamepad (src/settings/controlsUI.ts fills this in) -->
+      <div class="pause-settings-section pause-input-section">
+        <h3>INPUT</h3>
+        <div id="controls-settings"></div>
+      </div>
+
       <div class="pause-mode-rules-section">
         <h3>MODE</h3>
         <p id="mode-rules-hint" class="pause-mode-rules">Clear lines and survive as long as you can. Top-out ends the run.</p>
@@ -250,17 +259,7 @@ export function createAppUI(container: HTMLElement): AppUIRefs {
       <!-- Controls Reference -->
       <div class="pause-controls">
         <h3>CONTROLS</h3>
-        <div class="controls-grid">
-          <div class="control-item"><span class="key">←→</span> Move</div>
-          <div class="control-item"><span class="key">↑</span> Rotate</div>
-          <div class="control-item"><span class="key">↓</span> Soft Drop</div>
-          <div class="control-item"><span class="key">SPACE</span> Hard Drop</div>
-          <div class="control-item"><span class="key">C</span> Hold Piece</div>
-          <div class="control-item"><span class="key">ESC</span> Pause</div>
-          <div class="control-item"><span class="key">H</span> Hint: CPU's best placement (off → 1 → 3; run no longer ranks)</div>
-          <div class="control-item versus-controls-hint"><span class="key">P1</span> Arrows + Space/C/X/Z</div>
-          <div class="control-item versus-controls-hint"><span class="key">P2</span> WASD + Q/E/Tab</div>
-        </div>
+        <div id="controls-reference" class="controls-grid" aria-live="off"></div>
       </div>
       
       <p class="pause-hint">Press <kbd>Esc</kbd> or <kbd>Enter</kbd> to resume · <kbd>S</kbd> resume · <kbd>R</kbd> restart</p>

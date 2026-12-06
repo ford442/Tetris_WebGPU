@@ -29,6 +29,13 @@ import { parseBotDifficulty } from './src/bot/difficulty.js';
 import { initAnnouncer } from './src/a11y/announcer.js';
 import { initKeyboardNavigation, enhanceControlAccessibility } from './src/a11y/keyboardNav.js';
 import { watchReducedMotion } from './src/a11y/accessibility.js';
+import { InputProfile } from './src/input/inputProfile.js';
+import { InputDisplay } from './src/input/inputDisplay.js';
+import type { ActionEvent, InputObserver } from './src/input/inputSource.js';
+import { initGamepadMenuNav } from './src/input/menuNav.js';
+import { initControlsUI } from './src/settings/controlsUI.js';
+import { initControlsReference } from './src/ui/controlsReference.js';
+import { hidePauseMenu } from './src/controller/hudBridge.js';
 
 declare global {
   interface Window {
@@ -109,6 +116,13 @@ void (async () => {
 
   const settingsUI = initSettingsUI(view);
 
+  // One live input profile (bindings, handling, gamepad) shared by every controller and the settings
+  // UI; changes are persisted into GameSettings and apply on the next key event / sim tick.
+  const inputProfile = new InputProfile(settingsUI.settings.controls);
+  inputProfile.onChange((controls) => settingsUI.setControls(controls));
+  initControlsReference(inputProfile, document.getElementById('controls-reference'));
+  initControlsUI(inputProfile, document.getElementById('controls-settings'));
+
   initAnnouncer();
   initKeyboardNavigation();
   enhanceControlAccessibility();
@@ -169,7 +183,29 @@ void (async () => {
   });
   window.subliminalReinforcement = subliminal;
 
-  const controller = new Controller(game, view, view, soundManager, gameClock);
+  const controller = new Controller(game, view, view, soundManager, gameClock, inputProfile);
+
+  // Input display: held / pressed actions on screen. Solo shows every press on one strip; versus
+  // gives each player their own.
+  const displayRoot = document.createElement('div');
+  displayRoot.id = 'input-display-root';
+  const display1 = new InputDisplay(document, 'P1');
+  const display2 = new InputDisplay(document, 'P2');
+  displayRoot.append(display1.element, display2.element);
+  document.body.append(displayRoot);
+  const syncInputDisplay = () => { displayRoot.hidden = !inputProfile.controls.showInputDisplay; };
+  inputProfile.onChange(syncInputDisplay);
+  syncInputDisplay();
+  const soloObserver: InputObserver = {
+    observe: (e: ActionEvent) => display1.observe(e),
+    clear: () => display1.clear(),
+  };
+  const versusObserver: InputObserver = {
+    observe: (e: ActionEvent) => (e.player === 1 ? display2 : display1).observe(e),
+    clear: () => { display1.clear(); display2.clear(); },
+  };
+  controller.inputObserver = soloObserver;
+
   let versusController: VersusController | null = null;
   let onlineVersusController: OnlineVersusController | null = null;
 
@@ -182,6 +218,15 @@ void (async () => {
   // The renderer lost its GPU context (WebGL2 `webglcontextlost`): stop the match behind the view's
   // overlay. Resuming is refused until the view reports it has rebuilt (`IView.renderContextLost`).
   window.addEventListener(RENDER_CONTEXT_LOST_EVENT, () => activeController().pause());
+
+  // The pad drives the menus whenever no board is being played (the game polls it itself in play).
+  initGamepadMenuNav({
+    isGameplayActive: () => {
+      const active = activeController();
+      return active.isPlaying && !active.isPaused;
+    },
+    getDeadzone: () => inputProfile.controls.gamepad.deadzone,
+  });
 
   initSettingsDrawer(ui, () => {
     if (versusController?.isPlaying || versusController?.isPaused ||
@@ -270,7 +315,11 @@ void (async () => {
               onDesync: () => onlineUI.setError('Desync detected'),
               onDisconnected: () => onlineUI.setError('Opponent disconnected'),
             },
+            'host',
+            false,
+            inputProfile,
           );
+          onlineVersusController.inputObserver = soloObserver;
           (view as { controller?: OnlineVersusController }).controller = onlineVersusController;
           window.controller = onlineVersusController as unknown as Controller;
           onlineVersusController.updateModeHud();
@@ -292,7 +341,9 @@ void (async () => {
             nextPieceCtx,
             holdP2.getContext('2d')!,
             nextP2.getContext('2d')!,
+            inputProfile,
           );
+          versusController.inputObserver = versusObserver;
           (view as { controller?: VersusController }).controller = versusController;
           window.controller = versusController as unknown as Controller;
           versusController.updateModeHud();
@@ -452,6 +503,13 @@ void (async () => {
 
   document.getElementById('restart-button')?.addEventListener('click', () => {
     activeController().reset();
+  });
+
+  // Reach the header's mode picker and START without a mouse: hide the pause panel (the match stays
+  // paused) and put focus on the picker. Left / right changes the mode, START (or the pad's Start) plays it.
+  document.getElementById('menu-button')?.addEventListener('click', () => {
+    hidePauseMenu();
+    (document.getElementById('game-mode-select') as HTMLSelectElement | null)?.focus();
   });
 
   window.game = game;

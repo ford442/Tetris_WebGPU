@@ -70,7 +70,9 @@ export function createGameOverOverlay(stats: GameOverStats): HTMLElement {
           <div class="stat-box"><span class="stat-label">APM</span><span class="stat-value">${Math.round(rs.apm)}</span></div>
           <div class="stat-box"><span class="stat-label">PEAK COMBO</span><span class="stat-value">${rs.peakCombo > 0 ? `x${rs.peakCombo}` : '—'}</span></div>
           <div class="stat-box"><span class="stat-label">PEAK B2B</span><span class="stat-value">${rs.peakB2BChain > 1 ? `x${rs.peakB2BChain}` : '—'}</span></div>
+          <div class="stat-box"><span class="stat-label">PIECES</span><span class="stat-value">${rs.piecesPlaced}</span></div>
           <div class="stat-box"><span class="stat-label">FINESSE−</span><span class="stat-value">${rs.finesseFaults}</span></div>
+          <div class="stat-box"><span class="stat-label">KEYS/PIECE</span><span class="stat-value">${rs.piecesPlaced > 0 ? rs.keysPerPiece.toFixed(2) : '—'}</span></div>
         </div>` : '';
 
   overlay.innerHTML = `
