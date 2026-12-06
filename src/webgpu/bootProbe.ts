@@ -28,6 +28,8 @@ export type ProbeFailureStage = 'device' | 'pipeline';
 export interface WebgpuProbeResult {
   ok: boolean;
   browser: string;
+  /** Build id stamped into index.html by generate-sw (null in dev). Names the version in bug reports. */
+  buildId?: string | null;
   reason: string | null;
   /** Set when `ok` is false: how far the boot got. Absent on success. */
   failedStage?: ProbeFailureStage;
@@ -82,6 +84,12 @@ function annotateReasonForBrowser(reason: string, browser: string): string {
   return reason;
 }
 
+/** The deployed build's content hash, from `<meta name=\"build-id\">`; null in dev/tests. */
+export function readBuildId(): string | null {
+  if (typeof document === 'undefined') return null;
+  return document.querySelector('meta[name="build-id"]')?.getAttribute('content') || null;
+}
+
 export function recordWebgpuProbe(result: WebgpuProbeResult): void {
   if (typeof window === 'undefined') return;
   window.webgpuProbe = result;
@@ -110,6 +118,7 @@ export function buildWebgpuProbe(
   const result: WebgpuProbeResult = {
     ok,
     browser,
+    buildId: readBuildId(),
     reason: rawReason ? annotateReasonForBrowser(rawReason, browser) : null,
     ...(ok ? {} : { failedStage }),
     adapter: diagnostics.adapterDescription,
