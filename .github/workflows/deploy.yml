@@ -1,0 +1,95 @@
+name: Deploy
+
+# Manual only. Builds from a clean checkout, enforces the budget, uploads, then smoke-tests
+# the live URL. The token lives in the protected `production` environment's secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      live_url:
+        description: Public URL of the deployed game (smoke-test target)
+        required: true
+        default: https://test.1ink.us/tetris-webgpu/
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - run: npm ci
+
+      # Ships the committed C++ artifact only; refuses to deploy if it is not the pinned build.
+      - name: Verify committed C++ renderer artifact
+        run: npm run cpp:verify
+
+      - name: Typecheck, lint, test
+        run: npm run typecheck && npm run lint && npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Build budget
+        run: node scripts/check-build-budget.mjs
+
+      # Source maps are not uploaded; keep them for debugging field reports.
+      - name: Archive source maps
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcemaps-${{ github.sha }}
+          path: dist/**/*.map
+          if-no-files-found: ignore
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install requests
+
+      - name: Upload
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: python deploy.py
+
+      - name: Smoke test live URL
+        env:
+          LIVE_URL: ${{ inputs.live_url }}
+        run: |
+          expected=$(node -p "require('./dist/sw-build.json').buildId")
+          url="${LIVE_URL%/}/"
+          for attempt in 1 2 3 4 5; do
+            if curl -fsS -H 'Cache-Control: no-cache' "${url}index.html" | grep -q "name=\"build-id\" content=\"${expected}\""; then
+              ok=1; break
+            fi
+            echo "build id ${expected} not live yet (attempt ${attempt})"; sleep 15
+          done
+          [ "${ok:-0}" = 1 ] || { echo "::error::live index.html does not carry build id ${expected}"; exit 1; }
+          curl -fsS "${url}sw.js" | grep -q "BUILD_ID = '${expected}'" \
+            || { echo "::error::live sw.js build id mismatch"; exit 1; }
+          npx --yes playwright@1 install --with-deps chromium >/dev/null
+          cat > /tmp/smoke.mjs <<'JS'
+          import { chromium } from 'playwright';
+          const browser = await chromium.launch({ args: ['--enable-unsafe-webgpu'] });
+          const page = await browser.newPage();
+          await page.goto(process.env.LIVE_URL);
+          await page.waitForFunction(() => 'webgpuProbe' in window, null, { timeout: 30000 });
+          const probe = await page.evaluate(() => window.webgpuProbe);
+          console.log(JSON.stringify(probe));
+          if (probe.buildId !== process.env.EXPECTED) throw new Error(`probe.buildId ${probe.buildId} != ${process.env.EXPECTED}`);
+          await browser.close();
+          JS
+          EXPECTED="$expected" NODE_PATH="$(npm root -g)" node /tmp/smoke.mjs

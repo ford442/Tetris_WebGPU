@@ -80,6 +80,7 @@ describe('showFatalWebgpuOverlay / removeFatalWebgpuOverlay', () => {
 
     const probe: WebgpuProbeResult = {
       ok: false,
+      buildId: null,
       browser: 'chrome',
       reason: 'no-adapter (Chrome: check chrome://flags/#enable-unsafe-webgpu and GPU drivers)',
       adapter: null,
@@ -119,6 +120,7 @@ describe('showFatalWebgpuOverlay / removeFatalWebgpuOverlay', () => {
     const probe: WebgpuProbeResult = {
       ok: false,
       failedStage: 'pipeline',
+      buildId: null,
       browser: 'chrome',
       reason: 'render pipeline "main pipeline" rejected: \'dpdx\' must only be called from uniform control flow',
       adapter: 'swiftshader',

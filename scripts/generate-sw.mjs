@@ -4,32 +4,17 @@
  * Fails the build if any precache asset is missing (no partial deploy caches).
  */
 
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { computeBuildId, stampBuildId, walkDist } from './lib/swBuild.mjs';
 import { isRelativeBase, resolveBase } from './lib/viteBase.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const DIST = path.join(ROOT, 'dist');
+// TETRIS_DIST_DIR lets tests point the generator at a fixture dist/.
+const DIST = process.env.TETRIS_DIST_DIR ? path.resolve(process.env.TETRIS_DIST_DIR) : path.join(ROOT, 'dist');
 const BASE = resolveBase(process.env, true);
-
-function walkFiles(dir, prefix = '') {
-  const out = [];
-  if (!fs.existsSync(dir)) return out;
-  for (const name of fs.readdirSync(dir)) {
-    const rel = prefix ? `${prefix}/${name}` : name;
-    const full = path.join(dir, name);
-    const stat = fs.statSync(full);
-    if (stat.isDirectory()) {
-      out.push(...walkFiles(full, rel));
-    } else if (!name.endsWith('.map') && name !== 'sw.js' && !rel.startsWith('assets/video/')) {
-      out.push(rel.replace(/\\/g, '/'));
-    }
-  }
-  return out;
-}
 
 function toDiskRelative(url) {
   let u = url.replace(/^\//, '').replace(/^\.\//, '');
@@ -72,7 +57,7 @@ function main() {
 
   const html = fs.readFileSync(indexPath, 'utf8');
   const fromHtml = extractUrlsFromHtml(html);
-  const fromWalk = walkFiles(DIST);
+  const fromWalk = walkDist(DIST);
 
   const relative = new Set([...fromHtml, ...fromWalk]);
   relative.delete('sw.js');
@@ -93,11 +78,8 @@ function main() {
     process.exit(1);
   }
 
-  const buildId = crypto
-    .createHash('sha256')
-    .update(precache.join('\n'))
-    .digest('hex')
-    .slice(0, 12);
+  // Content hash of every precached file (computed BEFORE the build-id meta is stamped in).
+  const buildId = computeBuildId(DIST, [...relative]);
 
   const swSource = `/* Tetris WebGPU service worker — build ${buildId} */
 const BUILD_ID = '${buildId}';
@@ -177,6 +159,7 @@ self.addEventListener('fetch', (event) => {
 });
 `;
 
+  fs.writeFileSync(indexPath, stampBuildId(html, buildId));
   fs.writeFileSync(path.join(DIST, 'sw.js'), swSource);
   fs.writeFileSync(
     path.join(DIST, 'sw-build.json'),

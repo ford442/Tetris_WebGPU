@@ -329,19 +329,27 @@ function enforceWasmSizeBudget(info) {
   }
 }
 
-function warnEmsdkDrift() {
+/**
+ * The committed public/cpp artifact is only reproducible with the pinned emsdk, so a release
+ * build with any other emcc is an error (before anything under public/cpp is touched).
+ * TETRIS_ALLOW_EMSDK_DRIFT=1 downgrades it to a warning; debug builds always only warn.
+ */
+function checkEmsdkDrift() {
   const pinned = readPinnedEmsdkVersion();
   const emccVersion = getEmccVersion();
-  if (!pinned || !emccVersion) return;
+  if (!pinned || !emccVersion || pinned === emccVersion) return;
 
-  const pinnedMajorMinor = pinned.split('.').slice(0, 2).join('.');
-  const activeMajorMinor = emccVersion.split('.').slice(0, 2).join('.');
-  if (pinnedMajorMinor !== activeMajorMinor) {
-    console.warn(
-      `[build-cpp] emsdk drift: active emcc ${emccVersion}, pinned .emsdk-version is ${pinned}. ` +
-      'Run: cd emsdk && ./emsdk install ' + pinned + ' && ./emsdk activate ' + pinned
-    );
+  const message =
+    `emsdk drift: active emcc ${emccVersion}, pinned .emsdk-version is ${pinned}. ` +
+    `Run: cd emsdk && ./emsdk install ${pinned} && ./emsdk activate ${pinned}`;
+  if (MODE !== 'release' || process.env.TETRIS_ALLOW_EMSDK_DRIFT === '1') {
+    console.warn(`[build-cpp] ${message}`);
+    return;
   }
+  console.error(`[build-cpp] ${message}`);
+  console.error('[build-cpp] Refusing a release build with the wrong toolchain; public/cpp is untouched.');
+  console.error('[build-cpp] Set TETRIS_ALLOW_EMSDK_DRIFT=1 to override (do not commit the result).');
+  process.exit(1);
 }
 
 function buildLinkedPort() {
@@ -413,7 +421,7 @@ function main() {
     process.exit(0);
   }
 
-  warnEmsdkDrift();
+  checkEmsdkDrift();
   if (WEBGPU_ENV === 'auto' && shouldSkipLegacyWebGpu()) {
     console.log(
       '[build-cpp] pinned emsdk >= 5.0 — skipping legacy -s USE_WEBGPU=1 (removed upstream); ' +

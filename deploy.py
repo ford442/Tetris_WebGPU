@@ -6,7 +6,7 @@ Copy this file into your project as `deploy.py` (or deploy_contabo.py).
 Customize the constants at the top for your project.
 
 Usage:
-  1. Build your project:  npm run build:all   (or python deploy.py --build)
+  1. Build your project:  npm run build   (or python deploy.py --build)
   2. python deploy.py
 
 This script contacts https://storage.noahcohn.com (your Contabo storage manager)
@@ -21,8 +21,8 @@ Requirements:
 """
 
 import argparse
-import hashlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -45,49 +45,70 @@ DEPLOY_FOLDER: str = ""  # override remote target folder; empty = use PROJECT_NA
 DEPLOY_TOKEN: Optional[str] = os.environ.get("DEPLOY_TOKEN")
 # ============================================================
 
-# Assets that must be present in dist/ for glass/gold block sampling to work.
-REQUIRED_ASSETS = (
+# Always required, regardless of the precache manifest. Everything else the service worker
+# precaches is read from dist/sw-build.json (written by scripts/generate-sw.mjs), so this list
+# and the worker's can never drift apart.
+ALWAYS_REQUIRED = (
     'index.html',
-    'block.png',
+    'sw.js',
+    'sw-build.json',
     'release.wasm',
 )
 
+# Never uploaded: hidden source maps stay a CI artifact, not part of the public deploy.
+EXCLUDED_SUFFIXES = ('.map',)
 
-def md5_file(path: Path) -> str:
-    digest = hashlib.md5()
-    with path.open('rb') as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b''):
-            digest.update(chunk)
-    return digest.hexdigest()
+
+def required_assets(build_path: Path) -> Optional[list]:
+    """dist-relative paths the build must contain, from sw-build.json; None if unreadable."""
+    manifest = build_path / 'sw-build.json'
+    try:
+        data = json.loads(manifest.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    base = data.get('base') or '/'
+    files = []
+    for url in data.get('files', []):
+        files.append(url[len(base):] if url.startswith(base) else url.lstrip('/'))
+    return sorted(set(ALWAYS_REQUIRED) | set(files))
 
 
 def run_build() -> bool:
-    print('Running npm run build:all ...')
+    """Verify the committed C++ artifact, then build the web bundle.
+
+    Deliberately does NOT run the C++ build: that would recompile public/cpp with whatever emcc is on
+    PATH. The committed, provenance-verified artifact is what ships.
+    """
+    steps = (['npm', 'run', 'cpp:verify'], ['npm', 'run', 'build'], ['node', 'scripts/check-build-budget.mjs'])
     try:
-        subprocess.run(['npm', 'run', 'build:all'], check=True)
+        for step in steps:
+            print('Running ' + ' '.join(step) + ' ...')
+            subprocess.run(step, check=True)
         return True
     except FileNotFoundError:
-        print('ERROR: npm not found on PATH.')
+        print('ERROR: npm/node not found on PATH.')
         return False
     except subprocess.CalledProcessError as exc:
-        print(f'ERROR: build failed with exit code {exc.returncode}')
+        print(f'ERROR: build step failed with exit code {exc.returncode}')
         return False
 
 
 def preflight(build_path: Path) -> bool:
     ok = True
     print('Preflight checks:')
-    for rel in REQUIRED_ASSETS:
-        asset = build_path / rel
-        if not asset.is_file():
-            print(f"  ✗ Missing required asset: {rel}")
-            ok = False
-            continue
-        if rel == 'block.png':
-            digest = md5_file(asset)
-            print(f"  ✓ {rel} ({asset.stat().st_size / 1024:.1f} KB, md5={digest[:8]}…)")
-        else:
-            print(f"  ✓ {rel} ({asset.stat().st_size / 1024:.1f} KB)")
+    required = required_assets(build_path)
+    if required is None:
+        print('  ✗ dist/sw-build.json missing or unreadable — run the full build (npm run build).')
+        required = list(ALWAYS_REQUIRED)
+        ok = False
+    missing = [rel for rel in required if not (build_path / rel).is_file()]
+    for rel in missing:
+        print(f"  ✗ Missing required asset: {rel}")
+        ok = False
+    print(f"  {'✓' if not missing else '✗'} {len(required) - len(missing)}/{len(required)} required assets present")
+    if (build_path / 'block.png').exists():
+        print('  ✗ block.png is authoring-only and must not ship')
+        ok = False
     if not DEPLOY_TOKEN:
         print('  ✗ DEPLOY_TOKEN is not set — upload will be rejected (403).')
         ok = False
@@ -131,6 +152,8 @@ def build_zip(build_path: Path, skip_sizes=None) -> bytes:
             rel = file.relative_to(build_path)
             # Skip common junk
             parts = rel.parts
+            if rel.name.endswith(EXCLUDED_SUFFIXES):
+                continue
             if any(p in (".git", "node_modules", "__pycache__") for p in parts):
                 continue
             rel_s = str(rel).replace("\\", "/")
@@ -197,7 +220,7 @@ def main():
     parser.add_argument(
         '--build',
         action='store_true',
-        help='Run npm run build:all before deploying (recommended after shader or block.png edits).',
+        help='Verify the committed C++ artifact and run npm run build before deploying (never recompiles C++).',
     )
     args = parser.parse_args()
 
@@ -213,7 +236,7 @@ def main():
     build_path = Path(BUILD_DIR)
     if not build_path.exists() or not build_path.is_dir():
         print(f"ERROR: Build directory '{BUILD_DIR}/' does not exist.")
-        print("Run `npm run build:all` first, or re-run with `--build`.")
+        print("Run `npm run build` first, or re-run with `--build`.")
         sys.exit(1)
 
     if not preflight(build_path):
@@ -238,8 +261,8 @@ def main():
 
     print(f"\n=== {'Deployment complete' if success else 'Deployment finished with errors'} ===")
     if success:
-        print('After deploy: hard-refresh the browser (Ctrl+Shift+R) — block.png is cache-busted')
-        print('via ?v=<md5> in the built bundle, but HTML/JS may still be cached briefly.')
+        print('After deploy: the service worker updates per build id (dist/sw-build.json);')
+        print('returning players get the new build on their next visit after the worker installs.')
     sys.exit(0 if success else 1)
 
 
