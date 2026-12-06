@@ -16,6 +16,10 @@ type BackgroundView = {
 };
 
 export class BackgroundRenderer {
+  /** Last cover scale written, and the buffer it went to (re-created on device loss). */
+  private readonly coverScale = new Float32Array([1, 1, 0, 0]);
+  private coverScaleTarget: GPUBuffer | null = null;
+
   constructor(private readonly view: BackgroundView) {}
 
   /** The three gradient stops. CPU-side only: the frame's single upload carries them to the GPU. */
@@ -56,7 +60,13 @@ export class BackgroundRenderer {
     const scaleX = ratio >= 1 ? 1 : ratio;
     const scaleY = ratio >= 1 ? 1 / ratio : 1;
 
-    this.view.device.queue.writeBuffer(this.view.videoCoverScaleUniformBuffer, 0, new Float32Array([scaleX, scaleY, 0, 0]));
+    const scale = this.coverScale;
+    const target = this.view.videoCoverScaleUniformBuffer;
+    if (target === this.coverScaleTarget && scale[0] === scaleX && scale[1] === scaleY) return;
+    this.coverScaleTarget = target;
+    scale[0] = scaleX;
+    scale[1] = scaleY;
+    this.view.device.queue.writeBuffer(target, 0, scale);
   }
 
   private createVideoBindGroup(videoTexture: GPUExternalTexture): GPUBindGroup {

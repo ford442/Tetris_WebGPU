@@ -46,7 +46,8 @@ import type { GameSettings } from './config/gameSettings.js';
 import { renderLogger } from './utils/logger.js';
 import {
   initFrostedGlassBackboard as initFrostedGlassImpl,
-  updateFrostedGlassUniforms as updateFrostedGlassUniformsImpl,
+  writeFrostedGlassUniforms,
+  createFrostedGlassBindGroup,
 } from './webgpu/viewFrostedGlass.js';
 import type { BoardPass } from './webgpu/passes/boardPass.js';
 import { BackgroundRenderer } from './webgpu/renderers/backgroundRenderer.js';
@@ -176,7 +177,8 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   frostedGlassPipeline!: GPURenderPipeline;
   frostedGlassVertexBuffer!: GPUBuffer;
   frostedGlassUniformBuffer!: GPUBuffer;
-  frostedGlassBindGroup!: GPUBindGroup;
+  /** Built on first use after (re)initialisation; never per frame. */
+  frostedGlassBindGroup?: GPUBindGroup;
   frostedGlassTexture!: GPUTexture;
   frostedGlassTextureView!: GPUTextureView;
   useFrostedGlass: boolean = true;
@@ -188,6 +190,7 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   offscreenTexture!: GPUTexture;
   depthTexture!: GPUTexture;
   _bloomInputTexture: GPUTexture | null = null;
+  _bloomInputView: GPUTextureView | null = null;
   /** Canvas configuration actually applied (format / colour space / tone mapping / usage). */
   presentation?: PresentationState;
   /** Render-resolution governor (frame-time driven); factor 1 = not engaged. */
@@ -621,14 +624,15 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     this.frostedGlassUniformBuffer = res.frostedGlassUniformBuffer;
     this.frostedGlassTexture = res.frostedGlassTexture;
     this.frostedGlassTextureView = res.frostedGlassTextureView;
+    this.frostedGlassBindGroup = undefined;
   }
 
   updateFrostedGlassUniforms() {
     if (!this.device || !this.useFrostedGlass) return;
-    this.frostedGlassBindGroup = updateFrostedGlassUniformsImpl(
+    writeFrostedGlassUniforms(this.device, this.frostedGlassUniformBuffer, this.vpMatrix as Float32Array, this.currentTheme.border);
+    this.frostedGlassBindGroup ??= createFrostedGlassBindGroup(
       this.device, this.frostedGlassPipeline, this.frostedGlassUniformBuffer,
       this.sampler, this.frostedGlassTextureView,
-      this.vpMatrix as Float32Array, this.currentTheme.border
     );
   }
 

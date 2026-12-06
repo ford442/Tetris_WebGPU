@@ -232,6 +232,8 @@ export async function recreateRenderTargets(view: any) {
     format: presentationFormat,
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
   });
+  // One view per texture: the bloom chain caches its bind groups against this exact object.
+  view._bloomInputView = view._bloomInputTexture.createView();
 }
 
 export interface PostProcessBindGroupView {

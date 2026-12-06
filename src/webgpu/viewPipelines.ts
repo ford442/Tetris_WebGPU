@@ -405,6 +405,7 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
 
   view.postProcessUniformBuffer = device.createBuffer({ size: UNIFORM_BUFFER_SIZES.POST_PROCESS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   view.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+  view.frostedGlassBindGroup = undefined; // references the sampler: rebuilt on next use
 
   view.offscreenTexture = device.createTexture({
     size: [view.canvasWebGPU.width, view.canvasWebGPU.height, 1],
@@ -417,6 +418,7 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
     format: sceneFormat,
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
   });
+  view._bloomInputView = view._bloomInputTexture.createView();
   view._depthTextureView = view.depthTexture.createView();
 
   // Initialize Pass Descriptors once - GC optimized.

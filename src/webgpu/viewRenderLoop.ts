@@ -4,6 +4,8 @@
  * Handles: frame updates, uniform management, particle updates, and render pass execution
  */
 
+import { uploadPendingParticles } from './particles/upload.js';
+import { isExtremeCamera } from '../dev/extremeCamera.js';
 import * as Matrix from "gl-matrix";
 import { updateFrameUniforms, uploadFrameUniforms } from './viewUniforms.js';
 import { postProcessUniforms } from './postProcessUniforms.js';
@@ -284,8 +286,8 @@ function updateCameraAndUniforms(view: WebGPUViewHost, _dt: number, time: number
   let camY = BOARD_WORLD_CENTER_Y + Math.cos(time * 0.3) * 0.25 + 2.0; // Slight downward tilt (+2.0 Y offset)
 
   // Dev/QA: force extreme oblique camera for transparency + mask debugging.
-  // Toggle: localStorage.tetris_debug_extreme_camera = '1'
-  if (typeof localStorage !== 'undefined' && localStorage.getItem('tetris_debug_extreme_camera') === '1') {
+  // Toggle: 'M' (cached; see src/dev/extremeCamera.ts — no storage read per frame).
+  if (isExtremeCamera()) {
     camX = 7.0 + Math.sin(time * 0.15) * 0.25; // shift camera to the side
     camY = BOARD_WORLD_CENTER_Y + 0.7 + Math.cos(time * 0.12) * 0.15; // flatter angle
   }
@@ -328,12 +330,7 @@ function updateCameraAndUniforms(view: WebGPUViewHost, _dt: number, time: number
  */
 function uploadParticles(view: WebGPUViewHost) {
   if (view.particleSystem.pendingUploadCount > 0) {
-    for (let i = 0; i < view.particleSystem.pendingUploadCount; i++) {
-      const index = view.particleSystem.pendingUploadIndices[i];
-      const offset = i * 16;
-      const dataSlice = view.particleSystem.pendingUploads.subarray(offset, offset + 16);
-      view.device.queue.writeBuffer(view.particleStorageBuffer, index * 64, dataSlice);
-    }
+    uploadPendingParticles(view.device.queue, view.particleStorageBuffer, view.particleSystem);
     view.particleSystem.clearPending();
   }
 }
@@ -551,23 +548,27 @@ function renderFrostedGlassPass(view: WebGPUViewHost, commandEncoder: GPUCommand
   if (!view.useFrostedGlass || !view.frostedGlassPipeline) return;
 
   view.updateFrostedGlassUniforms();
-  const glassPassEncoder = commandEncoder.beginRenderPass({
-    colorAttachments: [{ 
-      view: view._offscreenTextureView, 
-      loadOp: 'load', 
-      storeOp: 'store' 
-    }],
-    depthStencilAttachment: { 
-      view: view._depthTextureView, 
-      depthLoadOp: 'load', 
-      depthStoreOp: 'store' 
-    }
-  });
+  if (!view.frostedGlassBindGroup) return;
+  const glassPassEncoder = commandEncoder.beginRenderPass(frostedGlassPassDescriptor(view));
   glassPassEncoder.setPipeline(view.frostedGlassPipeline);
   glassPassEncoder.setVertexBuffer(0, view.frostedGlassVertexBuffer);
   glassPassEncoder.setBindGroup(0, view.frostedGlassBindGroup);
   glassPassEncoder.draw(6);
   glassPassEncoder.end();
+}
+
+/** Reused descriptor: built once, then only its two views are patched (they change on resize). */
+let frostedGlass: { color: GPURenderPassColorAttachment; depth: GPURenderPassDepthStencilAttachment; descriptor: GPURenderPassDescriptor } | null = null;
+
+function frostedGlassPassDescriptor(view: WebGPUViewHost): GPURenderPassDescriptor {
+  if (!frostedGlass) {
+    const color: GPURenderPassColorAttachment = { view: view._offscreenTextureView, loadOp: 'load', storeOp: 'store' };
+    const depth: GPURenderPassDepthStencilAttachment = { view: view._depthTextureView, depthLoadOp: 'load', depthStoreOp: 'store' };
+    frostedGlass = { color, depth, descriptor: { label: 'frosted glass pass', colorAttachments: [color], depthStencilAttachment: depth } };
+  }
+  frostedGlass.color.view = view._offscreenTextureView;
+  frostedGlass.depth.view = view._depthTextureView;
+  return frostedGlass.descriptor;
 }
 
 /**

@@ -81,6 +81,22 @@ export { DEFAULT_HDR_PEAK };
 // Number of mip levels for the bloom pyramid
 const BLOOM_MIP_LEVELS = 3;
 
+/** One full-screen pass of the chain, built once and replayed every frame. */
+interface BloomStep {
+  pipeline: GPURenderPipeline;
+  bindGroup: GPUBindGroup;
+  descriptor: GPURenderPassDescriptor;
+}
+
+interface BloomChain {
+  /** The bloom-input view every bind group below was built against. */
+  input: GPUTextureView;
+  threshold: BloomStep;
+  steps: BloomStep[];
+  composite: BloomStep;
+  compositeAttachment: GPURenderPassColorAttachment;
+}
+
 // ============================================================================
 // BLOOM SYSTEM CLASS
 // ============================================================================
@@ -125,7 +141,9 @@ export class BloomSystem implements BloomSystemScratch {
   private upsampleUniformBuffers: GPUBuffer[] = [];
   private compositeUniformBuffer!: GPUBuffer;
   
-  // Bind groups created per-pass in render methods (not cached on the instance).
+  // Bind groups + pass descriptors for the current input view and pyramid (see ensureChain).
+  private chain: BloomChain | null = null;
+  private chainBuilds = 0;
   
   // Samplers
   private linearSampler!: GPUSampler;
@@ -170,7 +188,6 @@ export class BloomSystem implements BloomSystemScratch {
     // Pipelines are built asynchronously (and can reject) in BloomSystem.create().
     this.createTextures();
     this.createUniformBuffers();
-    this.updateBindGroups();
   }
   
   /**
@@ -349,8 +366,9 @@ export class BloomSystem implements BloomSystemScratch {
    * Create bloom textures for each mip level
    */
   private createTextures(): void {
-    // Clean up existing textures
+    // Clean up existing textures (and the bind groups that referenced them).
     this.destroyTextures();
+    this.chain = null;
     
     const mipSizes = [
       { w: Math.max(1, Math.floor(this.width / 2)), h: Math.max(1, Math.floor(this.height / 2)) },
@@ -482,257 +500,129 @@ export class BloomSystem implements BloomSystemScratch {
   }
   
   /**
-   * Update bind groups after textures or uniform buffers change
+   * Build every bind group and pass descriptor of the chain for one input view. They depend only on
+   * the input view and the pyramid textures, so they are rebuilt when either changes (resize, a new
+   * bloom input texture), never per frame. Before this the chain created 15 bind groups and 15
+   * descriptor objects every frame.
    */
-  private updateBindGroups(): void {
-    // Note: Threshold bind group depends on input texture, created per-frame
-    // Downsample bind groups depend on source texture, created per-frame
-    // Blur bind groups depend on source texture, created per-frame
-    // Upsample bind groups depend on textures, created per-frame
-    // Composite bind group depends on input textures, created per-frame
-  }
-  
-  /**
-   * Extract bright pixels above threshold
-   */
-  threshold(
-    inputTextureView: GPUTextureView,
-    commandEncoder: GPUCommandEncoder,
-    timestampWrites?: GPURenderPassTimestampWrites,
-  ): void {
-    // Create threshold bind group with input texture
-    const thresholdBindGroup = this.device.createBindGroup({
-      label: 'Bloom Threshold Bind Group',
-      layout: this.thresholdPipeline.getBindGroupLayout(0),
-      entries: [
+  private ensureChain(input: GPUTextureView): BloomChain {
+    if (this.chain && this.chain.input === input) return this.chain;
+
+    const quad = (label: string, view: GPUTextureView): GPURenderPassDescriptor => ({
+      label,
+      colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }],
+    });
+    const group = (label: string, pipeline: GPURenderPipeline, entries: GPUBindGroupEntry[]) =>
+      this.device.createBindGroup({ label, layout: pipeline.getBindGroupLayout(0), entries });
+
+    const threshold: BloomStep = {
+      pipeline: this.thresholdPipeline,
+      bindGroup: group('Bloom Threshold Bind Group', this.thresholdPipeline, [
         { binding: 0, resource: { buffer: this.thresholdUniformBuffer } },
-        { binding: 1, resource: inputTextureView },
-        { binding: 2, resource: this.linearSampler }
-      ]
-    });
-    
-    const passEncoder = commandEncoder.beginRenderPass({
-      label: 'Bloom Threshold Pass',
-      timestampWrites,
-      colorAttachments: [{
-        view: this.bloomTextureViews[0],
-        loadOp: 'clear',
-        storeOp: 'store',
-        clearValue: { r: 0, g: 0, b: 0, a: 0 }
-      }]
-    });
-    
-    passEncoder.setPipeline(this.thresholdPipeline);
-    passEncoder.setBindGroup(0, thresholdBindGroup);
-    passEncoder.setVertexBuffer(0, this.vertexBuffer);
-    passEncoder.draw(6);
-    passEncoder.end();
-  }
-  
-  /**
-   * Downsample to lower resolutions
-   */
-  downsample(commandEncoder: GPUCommandEncoder): void {
-    // Downsample from mip 0 -> 1, 1 -> 2
-    for (let i = 1; i < BLOOM_MIP_LEVELS; i++) {
-      const srcView = this.bloomTextureViews[i - 1];
-      const dstView = this.bloomTextureViews[i];
-      
-      const bindGroup = this.device.createBindGroup({
-        label: `Bloom Downsample Bind Group Mip ${i}`,
-        layout: this.downsamplePipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: srcView },
-          { binding: 1, resource: this.linearSampler }
-        ]
-      });
-      
-      const passEncoder = commandEncoder.beginRenderPass({
-        label: `Bloom Downsample Pass Mip ${i}`,
-        colorAttachments: [{
-          view: dstView,
-          loadOp: 'clear',
-          storeOp: 'store',
-          clearValue: { r: 0, g: 0, b: 0, a: 0 }
-        }]
-      });
-      
-      passEncoder.setPipeline(this.downsamplePipeline);
-      passEncoder.setBindGroup(0, bindGroup);
-      passEncoder.setVertexBuffer(0, this.vertexBuffer);
-      passEncoder.draw(6);
-      passEncoder.end();
-    }
-  }
-  
-  /**
-   * Blur each mip level (separable gaussian)
-   */
-  blur(commandEncoder: GPUCommandEncoder): void {
-    for (let i = 0; i < BLOOM_MIP_LEVELS; i++) {
-      // Horizontal blur: bloomTexture[i] -> blurTempTexture[i]
-      const horizontalBindGroup = this.device.createBindGroup({
-        label: `Bloom Blur Horizontal Bind Group Mip ${i}`,
-        layout: this.blurHorizontalPipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.blurUniformBuffers[i] } },
-          { binding: 1, resource: this.bloomTextureViews[i] },
-          { binding: 2, resource: this.linearClampSampler }
-        ]
-      });
-      
-      const horizontalPass = commandEncoder.beginRenderPass({
-        label: `Bloom Blur Horizontal Pass Mip ${i}`,
-        colorAttachments: [{
-          view: this.blurTempTextureViews[i],
-          loadOp: 'clear',
-          storeOp: 'store',
-          clearValue: { r: 0, g: 0, b: 0, a: 0 }
-        }]
-      });
-      
-      horizontalPass.setPipeline(this.blurHorizontalPipeline);
-      horizontalPass.setBindGroup(0, horizontalBindGroup);
-      horizontalPass.setVertexBuffer(0, this.vertexBuffer);
-      horizontalPass.draw(6);
-      horizontalPass.end();
-      
-      // Vertical blur: blurTempTexture[i] -> bloomTexture[i]
-      const verticalBindGroup = this.device.createBindGroup({
-        label: `Bloom Blur Vertical Bind Group Mip ${i}`,
-        layout: this.blurVerticalPipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.blurUniformBuffers[i] } },
-          { binding: 1, resource: this.blurTempTextureViews[i] },
-          { binding: 2, resource: this.linearClampSampler }
-        ]
-      });
-      
-      const verticalPass = commandEncoder.beginRenderPass({
-        label: `Bloom Blur Vertical Pass Mip ${i}`,
-        colorAttachments: [{
-          view: this.bloomTextureViews[i],
-          loadOp: 'clear',
-          storeOp: 'store',
-          clearValue: { r: 0, g: 0, b: 0, a: 0 }
-        }]
-      });
-      
-      verticalPass.setPipeline(this.blurVerticalPipeline);
-      verticalPass.setBindGroup(0, verticalBindGroup);
-      verticalPass.setVertexBuffer(0, this.vertexBuffer);
-      verticalPass.draw(6);
-      verticalPass.end();
-    }
-  }
-  
-  /**
-   * Upsample and combine mip levels
-   * Starts from lowest resolution and works up
-   */
-  upsampleAndCombine(commandEncoder: GPUCommandEncoder): void {
-    // Process from lowest mip (2) to highest (0)
-    for (let i = BLOOM_MIP_LEVELS - 1; i > 0; i--) {
-      const lowResView = this.bloomTextureViews[i];
-      const highResView = this.bloomTextureViews[i - 1];
-      const dstView = this.blurTempTextureViews[i - 1]; // Use temp as output
-      
-      const bindGroup = this.device.createBindGroup({
-        label: `Bloom Upsample Bind Group Mip ${i}`,
-        layout: this.upsampleCombinePipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.upsampleUniformBuffers[i] } },
-          { binding: 1, resource: lowResView },
-          { binding: 2, resource: this.linearSampler },
-          { binding: 3, resource: highResView },
-          { binding: 4, resource: this.linearSampler }
-        ]
-      });
-      
-      const passEncoder = commandEncoder.beginRenderPass({
-        label: `Bloom Upsample Pass Mip ${i}`,
-        colorAttachments: [{
-          view: dstView,
-          loadOp: 'clear',
-          storeOp: 'store',
-          clearValue: { r: 0, g: 0, b: 0, a: 0 }
-        }]
-      });
-      
-      passEncoder.setPipeline(this.upsampleCombinePipeline);
-      passEncoder.setBindGroup(0, bindGroup);
-      passEncoder.setVertexBuffer(0, this.vertexBuffer);
-      passEncoder.draw(6);
-      passEncoder.end();
-      
-      // Copy result back to bloom texture for next iteration
-      // Use a simple render pass to blit
-      const blitBindGroup = this.device.createBindGroup({
-        label: `Bloom Blit Bind Group Mip ${i - 1}`,
-        layout: this.downsamplePipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: dstView },
-          { binding: 1, resource: this.linearSampler }
-        ]
-      });
-      
-      const blitPass = commandEncoder.beginRenderPass({
-        label: `Bloom Blit Pass Mip ${i - 1}`,
-        colorAttachments: [{
-          view: highResView,
-          loadOp: 'clear',
-          storeOp: 'store',
-          clearValue: { r: 0, g: 0, b: 0, a: 0 }
-        }]
-      });
-      
-      blitPass.setPipeline(this.downsamplePipeline);
-      blitPass.setBindGroup(0, blitBindGroup);
-      blitPass.setVertexBuffer(0, this.vertexBuffer);
-      blitPass.draw(6);
-      blitPass.end();
-    }
-  }
-  
-  /**
-   * Composite bloom with original image
-   */
-  composite(
-    originalTexture: GPUTextureView,
-    outputTexture: GPUTextureView,
-    commandEncoder: GPUCommandEncoder,
-    timestampWrites?: GPURenderPassTimestampWrites,
-  ): void {
-    const bindGroup = this.device.createBindGroup({
-      label: 'Bloom Composite Bind Group',
-      layout: this.compositePipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.compositeUniformBuffer } },
-        { binding: 1, resource: originalTexture },
+        { binding: 1, resource: input },
         { binding: 2, resource: this.linearSampler },
-        { binding: 3, resource: this.bloomTextureViews[0] },
-        { binding: 4, resource: this.linearSampler }
-      ]
-    });
-    
-    const passEncoder = commandEncoder.beginRenderPass({
-      label: 'Bloom Composite Pass',
-      timestampWrites,
-      colorAttachments: [{
-        view: outputTexture,
-        loadOp: 'clear',
-        storeOp: 'store',
-        clearValue: { r: 0, g: 0, b: 0, a: 1 }
-      }]
-    });
-    
-    passEncoder.setPipeline(this.compositePipeline);
-    passEncoder.setBindGroup(0, bindGroup);
-    passEncoder.setVertexBuffer(0, this.vertexBuffer);
-    passEncoder.draw(6);
-    passEncoder.end();
+      ]),
+      descriptor: quad('Bloom Threshold Pass', this.bloomTextureViews[0]!),
+    };
+
+    // Middle of the chain, in encode order.
+    const steps: BloomStep[] = [];
+    // Downsample mip 0 -> 1 -> 2.
+    for (let i = 1; i < BLOOM_MIP_LEVELS; i++) {
+      steps.push({
+        pipeline: this.downsamplePipeline,
+        bindGroup: group(`Bloom Downsample Bind Group Mip ${i}`, this.downsamplePipeline, [
+          { binding: 0, resource: this.bloomTextureViews[i - 1]! },
+          { binding: 1, resource: this.linearSampler },
+        ]),
+        descriptor: quad(`Bloom Downsample Pass Mip ${i}`, this.bloomTextureViews[i]!),
+      });
+    }
+    // Separable blur per mip: bloom[i] -> temp[i] (horizontal) -> bloom[i] (vertical).
+    for (let i = 0; i < BLOOM_MIP_LEVELS; i++) {
+      steps.push({
+        pipeline: this.blurHorizontalPipeline,
+        bindGroup: group(`Bloom Blur Horizontal Bind Group Mip ${i}`, this.blurHorizontalPipeline, [
+          { binding: 0, resource: { buffer: this.blurUniformBuffers[i]! } },
+          { binding: 1, resource: this.bloomTextureViews[i]! },
+          { binding: 2, resource: this.linearClampSampler },
+        ]),
+        descriptor: quad(`Bloom Blur Horizontal Pass Mip ${i}`, this.blurTempTextureViews[i]!),
+      });
+      steps.push({
+        pipeline: this.blurVerticalPipeline,
+        bindGroup: group(`Bloom Blur Vertical Bind Group Mip ${i}`, this.blurVerticalPipeline, [
+          { binding: 0, resource: { buffer: this.blurUniformBuffers[i]! } },
+          { binding: 1, resource: this.blurTempTextureViews[i]! },
+          { binding: 2, resource: this.linearClampSampler },
+        ]),
+        descriptor: quad(`Bloom Blur Vertical Pass Mip ${i}`, this.bloomTextureViews[i]!),
+      });
+    }
+    // Upsample + combine from the lowest mip up, each result blitted back into the higher mip.
+    for (let i = BLOOM_MIP_LEVELS - 1; i > 0; i--) {
+      const lowRes = this.bloomTextureViews[i]!;
+      const highRes = this.bloomTextureViews[i - 1]!;
+      const temp = this.blurTempTextureViews[i - 1]!;
+      steps.push({
+        pipeline: this.upsampleCombinePipeline,
+        bindGroup: group(`Bloom Upsample Bind Group Mip ${i}`, this.upsampleCombinePipeline, [
+          { binding: 0, resource: { buffer: this.upsampleUniformBuffers[i]! } },
+          { binding: 1, resource: lowRes },
+          { binding: 2, resource: this.linearSampler },
+          { binding: 3, resource: highRes },
+          { binding: 4, resource: this.linearSampler },
+        ]),
+        descriptor: quad(`Bloom Upsample Pass Mip ${i}`, temp),
+      });
+      steps.push({
+        pipeline: this.downsamplePipeline,
+        bindGroup: group(`Bloom Blit Bind Group Mip ${i - 1}`, this.downsamplePipeline, [
+          { binding: 0, resource: temp },
+          { binding: 1, resource: this.linearSampler },
+        ]),
+        descriptor: quad(`Bloom Blit Pass Mip ${i - 1}`, highRes),
+      });
+    }
+
+    // The composite's output (the canvas texture) changes every frame: its attachment is patched in render().
+    const compositeAttachment: GPURenderPassColorAttachment = {
+      view: input, // placeholder until the first render() sets the real target
+      loadOp: 'clear',
+      storeOp: 'store',
+      clearValue: { r: 0, g: 0, b: 0, a: 1 },
+    };
+    const composite: BloomStep = {
+      pipeline: this.compositePipeline,
+      bindGroup: group('Bloom Composite Bind Group', this.compositePipeline, [
+        { binding: 0, resource: { buffer: this.compositeUniformBuffer } },
+        { binding: 1, resource: input },
+        { binding: 2, resource: this.linearSampler },
+        { binding: 3, resource: this.bloomTextureViews[0]! },
+        { binding: 4, resource: this.linearSampler },
+      ]),
+      descriptor: { label: 'Bloom Composite Pass', colorAttachments: [compositeAttachment] },
+    };
+
+    this.chain = { input, threshold, steps, composite, compositeAttachment };
+    this.chainBuilds++;
+    return this.chain;
   }
-  
+
+  private encodeStep(commandEncoder: GPUCommandEncoder, step: BloomStep): void {
+    const pass = commandEncoder.beginRenderPass(step.descriptor);
+    pass.setPipeline(step.pipeline);
+    pass.setBindGroup(0, step.bindGroup);
+    pass.setVertexBuffer(0, this.vertexBuffer);
+    pass.draw(6);
+    pass.end();
+  }
+
+  /** How many times the chain's bind groups were (re)built — once per input view / resize. */
+  get bindGroupBuilds(): number {
+    return this.chainBuilds;
+  }
+
   /**
    * Execute the complete bloom pipeline
    * Convenience method that runs all passes in sequence.
@@ -746,27 +636,27 @@ export class BloomSystem implements BloomSystemScratch {
     commandEncoder: GPUCommandEncoder,
     timing?: { start?: GPURenderPassTimestampWrites; end?: GPURenderPassTimestampWrites },
   ): void {
-    // 1. Extract bright pixels
-    this.threshold(inputTexture, commandEncoder, timing?.start);
-    
-    // 2. Downsample to create mip pyramid
-    this.downsample(commandEncoder);
-    
-    // 3. Blur each mip level
-    this.blur(commandEncoder);
-    
-    // 4. Upsample and combine
-    this.upsampleAndCombine(commandEncoder);
-    
-    // 5. Composite with original
-    this.composite(inputTexture, outputTexture, commandEncoder, timing?.end);
+    const chain = this.ensureChain(inputTexture);
+
+    // 1. Extract bright pixels (the bloom timer region starts here).
+    chain.threshold.descriptor.timestampWrites = timing?.start;
+    this.encodeStep(commandEncoder, chain.threshold);
+
+    // 2-4. Downsample pyramid, blur each mip, upsample + combine.
+    for (const step of chain.steps) this.encodeStep(commandEncoder, step);
+
+    // 5. Composite with the original into this frame's output (the region ends here).
+    chain.compositeAttachment.view = outputTexture;
+    chain.composite.descriptor.timestampWrites = timing?.end;
+    this.encodeStep(commandEncoder, chain.composite);
   }
-  
+
   /**
    * Set bloom parameters
    */
   setParameters(params: Partial<BloomParameters>): void {
-    this.params = { ...this.params, ...params };
+    // Called every frame by the render loop: update in place instead of spreading a new object.
+    Object.assign(this.params, params);
     this.updateUniforms();
   }
   
@@ -835,6 +725,7 @@ export class BloomSystem implements BloomSystemScratch {
    * Clean up all resources
    */
   destroy(): void {
+    this.chain = null;
     this.destroyTextures();
     this.destroyUniformBuffers();
     this.vertexBuffer?.destroy();

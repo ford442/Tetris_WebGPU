@@ -34,7 +34,7 @@
     "video:validate": "node scripts/validate-video-assets.mjs",
     "video:placeholders": "node scripts/validate-video-assets.mjs --placeholders",
     "test": "vitest run",
-    "test:gpu": "vitest run tests/wgsl-compile.test.ts tests/gpu-chores-dawn.test.ts tests/uniform-layout-dawn.test.ts tests/gpu-pass-timers.test.ts tests/pipeline-checked.test.ts tests/board-pass-dawn.test.ts",
+    "test:gpu": "vitest run tests/wgsl-compile.test.ts tests/gpu-chores-dawn.test.ts tests/uniform-layout-dawn.test.ts tests/gpu-pass-timers.test.ts tests/pipeline-checked.test.ts tests/board-pass-dawn.test.ts tests/bloom-chain-cache-dawn.test.ts",
     "wgsl:validate": "vite-node scripts/validate-wgsl.ts",
     "e2e": "playwright test",
     "typecheck": "tsc -b && tsc -p tsconfig.index-access.json",

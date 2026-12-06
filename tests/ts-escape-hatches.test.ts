@@ -10,7 +10,7 @@ import { join } from 'node:path';
  *    raise the baseline in the same PR.
  *  - Removing one also fails it until BASELINE is lowered to match, so the win is locked in.
  */
-const BASELINE = 12;
+const BASELINE = 11;
 
 const ROOT = process.cwd();
 const ESCAPE_HATCH = /\bas any\b|@ts-ignore|@ts-expect-error/g;
