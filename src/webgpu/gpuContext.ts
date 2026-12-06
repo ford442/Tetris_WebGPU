@@ -6,6 +6,7 @@
  * uncaptured-error logging, pipeline error scopes) so the WebGPU-TS renderer
  * and later surfaces (C++ handoff) can share the same behavior.
  */
+import type { CanvasSize } from '../view/canvasSizing.js';
 import { renderLogger } from '../utils/logger.js';
 import { loadGameSettings, type GameSettings } from '../config/gameSettings.js';
 import { registerGpuDevice, type DeviceOwner } from './gpuChores/deviceRegistry.js';
@@ -501,7 +502,7 @@ function resolveHdrSettingFromSettings(): boolean | null {
 }
 
 /** Backing-store size from the render-resolution policy for the view's current state. */
-function backingSizeFor(view: GpuContextHost) {
+function backingSizeFor(view: GpuContextHost, size?: CanvasSize) {
   let quality: GameSettings['quality'] = view.userGameSettings?.quality ?? 'ultra';
   if (!view.userGameSettings) {
     try {
@@ -513,11 +514,12 @@ function backingSizeFor(view: GpuContextHost) {
   return resolveBackingSize({
     cssWidth: view.width,
     cssHeight: view.height,
-    devicePixelRatio: window.devicePixelRatio || 1,
+    devicePixelRatio: size?.devicePixelRatio ?? (window.devicePixelRatio || 1),
     renderScale: view.renderScale,
     quality,
     factor: view.resolutionFactor,
     maxTextureDimension: view.device?.limits?.maxTextureDimension2D,
+    devicePixelSize: size?.devicePixelSize,
   });
 }
 
@@ -658,14 +660,14 @@ export async function popGpuErrorScopes(view: GpuContextHost): Promise<void> {
  * Handle a window resize: recompute canvas backing size (with render scale),
  * reconfigure the context, and resize render targets / bloom.
  */
-export function resizeGpuContext(view: GpuContextHost): void {
+export function resizeGpuContext(view: GpuContextHost, size?: CanvasSize): void {
   if (!view.device || view._deviceLost) return;
-  view.width = window.innerWidth;
-  view.height = window.innerHeight;
+  view.width = size?.cssWidth ?? window.innerWidth;
+  view.height = size?.cssHeight ?? window.innerHeight;
 
   // Render scale for supersampling, capped by the render-resolution policy
   // (DPR ceiling, per-quality pixel budget, device texture limit, governor factor).
-  const backing = backingSizeFor(view);
+  const backing = backingSizeFor(view, size);
   const scaledWidth = backing.width;
   const scaledHeight = backing.height;
 

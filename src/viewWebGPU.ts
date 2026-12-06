@@ -97,6 +97,8 @@ import { PerfOverlay, isPerfOverlayEnabled } from './webgpu/perfOverlay.js';
 import type { PerfOverlayAdapterInfo } from './webgpu/perfOverlay.js';
 import { loadGameSettings } from './config/gameSettings.js';
 import { buildWebgpuProbe } from './webgpu/bootProbe.js';
+import { CanvasSizer, type CanvasSize } from './view/canvasSizing.js';
+import { disposeViewGpu, releaseViewGpuResources } from './webgpu/viewLifecycle.js';
 import { GpuPipelineError } from './webgpu/pipelineChecked.js';
 import { OffscreenPresentTarget } from './webgpu/offscreenPresent.js';
 import type { BlockFragmentUniforms } from './webgpu/shaders/block/uniforms.js';
@@ -321,6 +323,11 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   passTimers: GpuPassTimers | null = null;
   adaptiveState: AdaptiveQualityControllerState | null = null;
   perfOverlay: PerfOverlay | null = null;
+  private sizer: CanvasSizer | null = null;
+  /** Set by gpuContext's device-loss handler while a recovery is in flight. */
+  _deviceLost?: boolean;
+  _recoveringDevice?: boolean;
+  private disposed = false;
   userGameSettings: GameSettings | null = null;
   frameBudgetMs: number = budgetMsForTarget('FPS_60');
   adaptiveParticleCap: number = 0;
@@ -440,7 +447,7 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     this.vpMatrix = Matrix.mat4.create();
     if (this.isWebGPU.result) {
       this.element.appendChild(this.canvasWebGPU);
-      window.addEventListener('resize', this.resize.bind(this));
+      this.sizer = new CanvasSizer(this.canvasWebGPU, (size) => this.resize(size));
     } else {
       let divError = document.createElement("div");
       divError.innerText = this.isWebGPU.description;
@@ -456,7 +463,22 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     return view;
   }
 
-  resize() { resizeGpuContext(this); }
+  resize(size?: CanvasSize) { resizeGpuContext(this, size ?? this.sizer?.current()); }
+
+  /**
+   * Tear the view down: stop observing the canvas, destroy every GPU resource and the device, and
+   * remove the DOM it added. Idempotent; a disposed view renders nothing.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.sizer?.dispose();
+    this.sizer = null;
+    disposeViewGpu(this);
+    this.perfOverlay?.destroy();
+    this.perfOverlay = null;
+    this.canvasWebGPU.remove();
+  }
 
   /** True when the canvas was configured with `COPY_SRC` (`?capture`). */
   get canCaptureFrame(): boolean { return this.frameCapture !== undefined; }
@@ -562,6 +584,9 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   }
 
   async preRender() {
+    // Device-loss recovery re-runs this: release the previous device's pass objects first so
+    // nothing from it lingers (the device registry destroys the old device itself).
+    if (this.device) releaseViewGpuResources(this);
     const presentationFormat = await acquireGpuContext(this);
     const probe = buildWebgpuProbe('ts', !!presentationFormat);
     if (!presentationFormat) {
@@ -575,7 +600,7 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     this.frameBudgetMs = budgetMsForTarget(detectFrameBudgetTarget());
 
     const showPerf = this.userGameSettings.showPerfOverlay || isPerfOverlayEnabled();
-    this.perfOverlay = new PerfOverlay(this.element);
+    this.perfOverlay ??= new PerfOverlay(this.element); // one overlay, however many recoveries
     this.perfOverlay.setVisible(showPerf);
 
     await loadBlockTexture(this);
@@ -641,6 +666,9 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   }
 
   render(dt: number) {
+    // While device-loss recovery rebuilds resources, the view holds a mix of old- and new-device
+    // objects: draw nothing until it finishes (the device-lost overlay is up meanwhile).
+    if (this.disposed || this._deviceLost) return;
     // Decay Fresnel boost if any
     if (this.fresnelParams.hardDropBoost > 0) {
       this.fresnelParams.hardDropBoost *= Math.exp(-dt * 10.0);

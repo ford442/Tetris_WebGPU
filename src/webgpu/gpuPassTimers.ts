@@ -78,6 +78,7 @@ export class GpuPassTimers {
   /** A resolve + copy was encoded this frame and its readback has not been started yet. */
   private resolveEncoded = false;
   private framesSinceResolve = 0;
+  private destroyed = false;
   /** Resolve every N frames to amortize readback cost. */
   private readonly resolveInterval = 2;
 
@@ -204,5 +205,20 @@ export class GpuPassTimers {
     }
     this.live.frameMs = this.frameMs;
     return this.live;
+  }
+
+  /** Release the query set and buffers. Idempotent; a destroyed timer encodes nothing. */
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.resolveEncoded = false;
+    this.pendingReadback = true; // blocks encodeResolve for good
+    for (const resource of [this.querySet, this.resolveBuffer, this.stagingBuffer]) {
+      try {
+        resource?.destroy();
+      } catch {
+        /* device already lost */
+      }
+    }
   }
 }

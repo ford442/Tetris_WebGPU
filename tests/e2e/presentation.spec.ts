@@ -60,7 +60,7 @@ test.describe('TS WebGPU presentation', () => {
       expect(['timestamp-query', 'texture-compression-bc', 'rg11b10ufloat-renderable']).toContain(f);
     }
     const limits = p?.limits as { requested: Record<string, number>; adapter: Record<string, number>; granted: Record<string, number> };
-    expect(limits.requested).toMatchObject({ maxStorageBuffersPerShaderStage: 4, maxBindGroups: 1 });
+    expect(limits.requested).toMatchObject({ maxStorageBuffersPerShaderStage: 4, maxBindGroups: 2 });
     expect(limits.granted.maxTextureDimension2D).toBeGreaterThanOrEqual(8192);
     await page.waitForTimeout(1000);
     expectConsole('webgpu', log);

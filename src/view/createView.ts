@@ -56,6 +56,8 @@ async function createWebGPUView(...args: ViewFactoryArgs): Promise<IView> {
   const view = await ViewWebGPU.create(...args);
   const isWebGPU = (view as { isWebGPU?: { result: boolean; description?: string } }).isWebGPU;
   if (!isWebGPU?.result) {
+    // Release whatever the failed boot acquired (device, canvas, listeners) before reporting it.
+    view.dispose();
     // `preRender()` (and its own probe) never runs when `navigator.gpu` is
     // absent entirely — fall back to the constructor's own description so
     // that case still gets a real reason instead of "unknown-failure".

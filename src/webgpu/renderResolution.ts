@@ -47,6 +47,12 @@ export interface BackingSizeInput {
   factor?: number;
   /** `device.limits.maxTextureDimension2D`; omitted = unknown (assume the spec default 8192). */
   maxTextureDimension?: number;
+  /**
+   * The canvas's exact size in device pixels (ResizeObserver `devicePixelContentBoxSize`), when
+   * known. Used as-is when nothing scales or caps the backing store, so the canvas maps 1:1 onto
+   * physical pixels instead of `floor(css * dpr)`, which can be a pixel short at fractional DPR.
+   */
+  devicePixelSize?: { width: number; height: number };
 }
 
 export interface BackingSize {
@@ -85,6 +91,11 @@ export function resolveBackingSize(input: BackingSizeInput): BackingSize {
   if (longest > maxDim) {
     scale *= maxDim / longest;
     cap = 'texture-limit';
+  }
+
+  const exact = input.devicePixelSize;
+  if (exact && cap === 'none' && scale === dpr && exact.width > 0 && exact.height > 0) {
+    return { width: Math.min(maxDim, exact.width), height: Math.min(maxDim, exact.height), scale, cap };
   }
 
   return {
