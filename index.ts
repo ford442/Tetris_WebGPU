@@ -28,6 +28,7 @@ import { parseCpuVersusUrl } from './src/bot/url.js';
 import { parseBotDifficulty } from './src/bot/difficulty.js';
 import { initAnnouncer } from './src/a11y/announcer.js';
 import { initKeyboardNavigation, enhanceControlAccessibility } from './src/a11y/keyboardNav.js';
+import { switchPausedMode } from './src/a11y/modeSwitch.js';
 import { watchReducedMotion } from './src/a11y/accessibility.js';
 
 declare global {
@@ -244,13 +245,54 @@ void (async () => {
   controller.updateHighScoreDisplay();
   controller.updateModeHud();
 
+  let startGeneration = 0;
+  document.getElementById('pause-mode-start')?.addEventListener('click', () => {
+    const pauseMode = document.getElementById('pause-mode-select') as HTMLSelectElement | null;
+    if (!pauseMode || !modeSelect) return;
+    switchPausedMode(
+      pauseMode.value,
+      () => controller.stop(),
+      () => versusController?.stop(),
+      () => {
+        onlineVersusController?.stop();
+        onlineVersusController = null;
+      },
+      () => replayUI.stop(),
+      (mode) => {
+        modeSelect.value = mode;
+        modeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      },
+      () => document.getElementById('start-button')?.click(),
+    );
+  });
+
   document.getElementById('start-button')!.addEventListener('click', () => {
+      const generation = ++startGeneration;
       const mode = (modeSelect?.value || savedMode) as string;
       if (mode === 'online-versus') {
-        if (controller.isPlaying) {
-          controller.pause();
-          controller.isPlaying = false;
+        if (onlineVersusController?.isPlaying && !onlineVersusController.isPaused) return;
+        if (controller.isPlaying || controller.isPaused) controller.stop();
+        if (versusController?.isPlaying || versusController?.isPaused) versusController.stop();
+      } else if (mode === 'versus' || mode === 'versus-cpu') {
+        if (versusController?.isPlaying && !versusController.isPaused &&
+            versusController.hasCpu === (mode === 'versus-cpu')) return;
+        if (controller.isPlaying || controller.isPaused) controller.stop();
+        if (onlineVersusController) {
+          onlineVersusController.stop();
+          onlineVersusController = null;
         }
+        if ((versusController?.isPlaying || versusController?.isPaused) &&
+            versusController.hasCpu !== (mode === 'versus-cpu')) versusController.stop();
+      } else {
+        if (controller.isPlaying && !controller.isPaused) return;
+        if (versusController?.isPlaying || versusController?.isPaused) versusController.stop();
+        if (onlineVersusController) {
+          onlineVersusController.stop();
+          onlineVersusController = null;
+        }
+      }
+      replayUI.stop();
+      if (mode === 'online-versus') {
         if (!onlineVersusController) {
           const holdP2 = document.getElementById('hold-piece-canvas-p2') as HTMLCanvasElement;
           const nextP2 = document.getElementById('next-piece-canvas-p2') as HTMLCanvasElement;
@@ -271,17 +313,13 @@ void (async () => {
               onDisconnected: () => onlineUI.setError('Opponent disconnected'),
             },
           );
-          (view as { controller?: OnlineVersusController }).controller = onlineVersusController;
-          window.controller = onlineVersusController as unknown as Controller;
           onlineVersusController.updateModeHud();
         }
+        (view as { controller?: OnlineVersusController }).controller = onlineVersusController;
+        window.controller = onlineVersusController as unknown as Controller;
         onlineUI.show();
         onlineVersusController.play();
       } else if (mode === 'versus' || mode === 'versus-cpu') {
-        if (controller.isPlaying) {
-          controller.pause();
-          controller.isPlaying = false;
-        }
         if (!versusController) {
           const holdP2 = document.getElementById('hold-piece-canvas-p2') as HTMLCanvasElement;
           const nextP2 = document.getElementById('next-piece-canvas-p2') as HTMLCanvasElement;
@@ -293,10 +331,10 @@ void (async () => {
             holdP2.getContext('2d')!,
             nextP2.getContext('2d')!,
           );
-          (view as { controller?: VersusController }).controller = versusController;
-          window.controller = versusController as unknown as Controller;
           versusController.updateModeHud();
         }
+        (view as { controller?: VersusController }).controller = versusController;
+        window.controller = versusController as unknown as Controller;
         // vs CPU loads the bot wasm + Worker first; plain Local 2P resolves immediately.
         const vc = versusController;
         void vc
@@ -306,8 +344,10 @@ void (async () => {
             console.warn('[CPU] opponent unavailable, starting Local 2P:', error);
             return vc.setCpu(null);
           })
-          .then(() => vc.play());
+          .then(() => { if (generation === startGeneration) vc.play(); });
       } else {
+        (view as { controller?: Controller }).controller = controller;
+        window.controller = controller;
         if (!controller.isPlaying) {
           game.setMode(mode as GameModeId);
           controller.updateHighScoreDisplay();

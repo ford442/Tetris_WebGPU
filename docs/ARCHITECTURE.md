@@ -329,6 +329,31 @@ rAF → accumulate dt → per SIM_TICK_MS: input phase → FrameStepper.advance(
     → View.render() on the real dt → Event callbacks → Visual effects + Audio
 ```
 
+`src/input/inputDisplay.ts` provides an optional, initially hidden, passive held-input overlay,
+independent of controllers. Construct `new InputDisplay(container, playerCount)` (1 or 2,
+default 1), then call `setHeldActions(player, actions)` with a complete iterable of replay
+action names for player 1 or 2. `show()` / `hide()` retain the snapshots; `clear()` clears
+all players without changing visibility; `dispose()` removes the overlay. The container
+should provide the desired positioning context. The overlay never captures pointer input
+and does not announce frequent input changes as a live region. The single-player and local
+versus controllers update it with held actions during gameplay.
+
+Standard-mapped gamepads are sampled once per rules tick in single-player and local versus.
+Keyboard, touch and gamepad adapters implement `InputSource` (`src/input/inputSource.ts`):
+they emit logical press/release, held-sync or gesture transitions to the controllers. DOM
+events are consumed immediately; the gamepad adapter consumes the shared once-per-tick sample.
+The first two connected devices occupy stable P1/P2 slots until disconnected (P2 is ignored
+against the CPU). D-pad/left stick move, D-pad up hard drops, A/B rotate, shoulders hold,
+and Start pauses; the stick deadzone is 0.5. Inputs use the same action and replay paths as
+keyboard input. While gameplay is stopped, a separate menu loop shares the device state:
+D-pad/stick navigates, A confirms, B/Start closes/resumes, and left/right adjust sliders or
+selects. Held directions resume repeating after the menu; held action buttons must be released
+before firing in gameplay. Online-versus gameplay is keyboard-only.
+
+Keyboard bindings and per-player DAS, ARR, soft-drop factor and DAS-cut settings are persisted
+in version 2 game settings. Live input applies these settings before emitting logical actions;
+replay playback consumes the recorded actions without applying handling again.
+
 ### Sim clock (one match = one frame sequence)
 - **One step:** `src/replay/frameStepper.ts` `FrameStepper` is the only rules step and holds the only
   gravity integrator. A frame is any number of `press(mask)` calls, then one `advance()` (gravity,
