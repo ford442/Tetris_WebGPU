@@ -1,18 +1,21 @@
 import { INPUT_CONFIG } from '../config/gameConfig.js';
 
-const DAS = INPUT_CONFIG.DAS;
-const ARR = INPUT_CONFIG.ARR;
-const SOFT_DROP_SPEED = INPUT_CONFIG.SOFT_DROP_SPEED;
-
 export type DasAction = 'left' | 'right' | 'down';
+
+export interface DasArrTiming {
+  dasMs: number;
+  arrMs: number;
+  softDropIntervalMs: number;
+}
 
 export interface DasArrDeps {
   keys: Record<string, boolean>;
   keyMap: Record<string, DasAction | string>;
   actionTimers: Record<DasAction, number>;
   lastDirection: 'left' | 'right' | null;
-  moveLeft(): void;
-  moveRight(): void;
+  timing?: DasArrTiming;
+  moveLeft(): boolean | void;
+  moveRight(): boolean | void;
   moveDown(): boolean;
   onDasMove?(x: number, y: number): void;
 }
@@ -31,8 +34,24 @@ export function isActionPressed(
 }
 
 export function processDasArrInput(deps: DasArrDeps, dt: number): void {
-  let moveLeft = isActionPressed('left', deps.keys, deps.keyMap);
-  let moveRight = isActionPressed('right', deps.keys, deps.keyMap);
+  const { dasMs: das, arrMs: arr, softDropIntervalMs: softDrop } = deps.timing ?? {
+    dasMs: INPUT_CONFIG.DAS,
+    arrMs: INPUT_CONFIG.ARR,
+    softDropIntervalMs: INPUT_CONFIG.SOFT_DROP_SPEED,
+  };
+  let leftHeld = false;
+  let rightHeld = false;
+  let downHeld = false;
+  for (const key in deps.keys) {
+    if (!deps.keys[key]) continue;
+    switch (deps.keyMap[key]) {
+      case 'left': leftHeld = true; break;
+      case 'right': rightHeld = true; break;
+      case 'down': downHeld = true; break;
+    }
+  }
+  let moveLeft = leftHeld;
+  let moveRight = rightHeld;
 
   if (moveLeft && moveRight) {
     if (deps.lastDirection === 'left') {
@@ -44,44 +63,48 @@ export function processDasArrInput(deps: DasArrDeps, dt: number): void {
 
   if (moveLeft) {
     deps.actionTimers.left += dt;
-    if (deps.actionTimers.left > DAS) {
-      if (ARR === 0) {
-        deps.moveLeft();
-        deps.actionTimers.left = DAS;
+    if (deps.actionTimers.left > das) {
+      if (arr === 0) {
+        for (let i = 0; i < 10; i++) {
+          if (deps.moveLeft() === false) break;
+        }
+        deps.actionTimers.left = das;
       } else {
-        while (deps.actionTimers.left > DAS + ARR) {
+        while (deps.actionTimers.left > das + arr) {
           deps.moveLeft();
-          deps.actionTimers.left -= ARR;
+          deps.actionTimers.left -= arr;
         }
       }
     }
   } else if (moveRight) {
     deps.actionTimers.right += dt;
-    if (deps.actionTimers.right > DAS) {
-      if (ARR === 0) {
-        deps.moveRight();
-        deps.actionTimers.right = DAS;
+    if (deps.actionTimers.right > das) {
+      if (arr === 0) {
+        for (let i = 0; i < 10; i++) {
+          if (deps.moveRight() === false) break;
+        }
+        deps.actionTimers.right = das;
       } else {
-        while (deps.actionTimers.right > DAS + ARR) {
+        while (deps.actionTimers.right > das + arr) {
           deps.moveRight();
-          deps.actionTimers.right -= ARR;
+          deps.actionTimers.right -= arr;
         }
       }
     }
   }
 
-  if (!isActionPressed('left', deps.keys, deps.keyMap)) {
+  if (!leftHeld) {
     deps.actionTimers.left = 0;
   }
-  if (!isActionPressed('right', deps.keys, deps.keyMap)) {
+  if (!rightHeld) {
     deps.actionTimers.right = 0;
   }
 
-  if (isActionPressed('down', deps.keys, deps.keyMap)) {
+  if (downHeld) {
     deps.actionTimers.down += dt;
-    if (deps.actionTimers.down > SOFT_DROP_SPEED) {
-      let steps = (deps.actionTimers.down / SOFT_DROP_SPEED) | 0;
-      deps.actionTimers.down %= SOFT_DROP_SPEED;
+    if (deps.actionTimers.down > softDrop) {
+      let steps = Math.floor(deps.actionTimers.down / softDrop);
+      deps.actionTimers.down %= softDrop;
       if (steps > 22) steps = 22;
 
       for (let i = 0; i < steps; i++) {
