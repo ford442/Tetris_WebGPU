@@ -14,9 +14,9 @@ describe('configurable DAS and ARR', () => {
       moveDown: vi.fn(() => true),
     };
     processDasArrInput(deps, 100);
-    expect(deps.moveLeft).not.toHaveBeenCalled();
+    expect(deps.moveLeft).toHaveBeenCalledTimes(1);
     processDasArrInput(deps, 51);
-    expect(deps.moveLeft).toHaveBeenCalledTimes(2);
+    expect(deps.moveLeft).toHaveBeenCalledTimes(3);
     expect(deps.moveRight).not.toHaveBeenCalled();
     deps.keys.left = false;
     processDasArrInput(deps, 10);
@@ -44,5 +44,16 @@ describe('configurable DAS and ARR', () => {
       moveRight: vi.fn(), moveDown: vi.fn(() => true),
     }, 17);
     expect(column).toBe(0);
+  });
+
+  it('bounds catch-up for very small repeat intervals', () => {
+    const moveLeft = vi.fn();
+    processDasArrInput({
+      keys: { left: true }, keyMap: { left: 'left' },
+      actionTimers: { left: 0, right: 0, down: 0 }, lastDirection: 'left',
+      timing: { dasMs: 0, arrMs: 1e-300, softDropIntervalMs: 1 },
+      moveLeft, moveRight: vi.fn(), moveDown: vi.fn(() => true),
+    }, 17);
+    expect(moveLeft).toHaveBeenCalledTimes(10);
   });
 });

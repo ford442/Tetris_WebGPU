@@ -63,32 +63,36 @@ export function processDasArrInput(deps: DasArrDeps, dt: number): void {
 
   if (moveLeft) {
     deps.actionTimers.left += dt;
-    if (deps.actionTimers.left > das) {
+    if (deps.actionTimers.left >= das) {
       if (arr === 0) {
         for (let i = 0; i < 10; i++) {
           if (deps.moveLeft() === false) break;
         }
         deps.actionTimers.left = das;
       } else {
-        while (deps.actionTimers.left > das + arr) {
+        let steps = 0;
+        while (deps.actionTimers.left >= das && steps++ < 10) {
           deps.moveLeft();
           deps.actionTimers.left -= arr;
         }
+        if (deps.actionTimers.left >= das) deps.actionTimers.left = das - arr;
       }
     }
   } else if (moveRight) {
     deps.actionTimers.right += dt;
-    if (deps.actionTimers.right > das) {
+    if (deps.actionTimers.right >= das) {
       if (arr === 0) {
         for (let i = 0; i < 10; i++) {
           if (deps.moveRight() === false) break;
         }
         deps.actionTimers.right = das;
       } else {
-        while (deps.actionTimers.right > das + arr) {
+        let steps = 0;
+        while (deps.actionTimers.right >= das && steps++ < 10) {
           deps.moveRight();
           deps.actionTimers.right -= arr;
         }
+        if (deps.actionTimers.right >= das) deps.actionTimers.right = das - arr;
       }
     }
   }
