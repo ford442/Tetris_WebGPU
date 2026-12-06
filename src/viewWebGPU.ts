@@ -46,11 +46,10 @@ import type { GameSettings } from './config/gameSettings.js';
 import { renderLogger } from './utils/logger.js';
 import {
   initFrostedGlassBackboard as initFrostedGlassImpl,
-  updateFrostedGlassUniforms as updateFrostedGlassUniformsImpl,
+  writeFrostedGlassUniforms,
+  createFrostedGlassBindGroup,
 } from './webgpu/viewFrostedGlass.js';
-import {
-  BlockRenderer,
-} from './webgpu/renderers/blockRenderer.js';
+import type { BoardPass } from './webgpu/passes/boardPass.js';
 import { BackgroundRenderer } from './webgpu/renderers/backgroundRenderer.js';
 import { PostProcessor } from './webgpu/renderers/postProcessor.js';
 import {
@@ -98,6 +97,8 @@ import { PerfOverlay, isPerfOverlayEnabled } from './webgpu/perfOverlay.js';
 import type { PerfOverlayAdapterInfo } from './webgpu/perfOverlay.js';
 import { loadGameSettings } from './config/gameSettings.js';
 import { buildWebgpuProbe } from './webgpu/bootProbe.js';
+import { CanvasSizer, type CanvasSize } from './view/canvasSizing.js';
+import { disposeViewGpu, releaseViewGpuResources } from './webgpu/viewLifecycle.js';
 import { GpuPipelineError } from './webgpu/pipelineChecked.js';
 import { OffscreenPresentTarget } from './webgpu/offscreenPresent.js';
 import type { BlockFragmentUniforms } from './webgpu/shaders/block/uniforms.js';
@@ -143,23 +144,12 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   _previousActivePiece: Piece | null = null;
   state: GameState = createEmptyGameState();
   device!: GPUDevice;
-  numberOfVertices!: number;
-  vertexBuffer!: GPUBuffer;
-  normalBuffer!: GPUBuffer;
-  uvBuffer!: GPUBuffer;
-  pipeline!: GPURenderPipeline;
   fragmentUniformBuffer!: GPUBuffer;
-  MODELMATRIX: Matrix.mat4;
-  NORMALMATRIX: Matrix.mat4;
   VIEWMATRIX: Matrix.mat4;
   PROJMATRIX: Matrix.mat4;
   vpMatrix: Matrix.mat4;
-  vertexUniformBuffer!: GPUBuffer;
-  vertexUniformBuffer_border!: GPUBuffer;
-  uniformBindGroup_ARRAY: GPUBindGroup[] = [];
-  uniformBindGroup_CACHE: GPUBindGroup[] = [];
-  uniformBindGroup_ARRAY_border: GPUBindGroup[] = [];
-  blockRenderer!: BlockRenderer;
+  /** Instanced block draw (border + boards); created per device by initGpuResources. */
+  boardPass?: BoardPass;
 
   useGlitch: boolean = false;
   useParticles: boolean = true;
@@ -189,7 +179,8 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   frostedGlassPipeline!: GPURenderPipeline;
   frostedGlassVertexBuffer!: GPUBuffer;
   frostedGlassUniformBuffer!: GPUBuffer;
-  frostedGlassBindGroup!: GPUBindGroup;
+  /** Built on first use after (re)initialisation; never per frame. */
+  frostedGlassBindGroup?: GPUBindGroup;
   frostedGlassTexture!: GPUTexture;
   frostedGlassTextureView!: GPUTextureView;
   useFrostedGlass: boolean = true;
@@ -201,6 +192,7 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   offscreenTexture!: GPUTexture;
   depthTexture!: GPUTexture;
   _bloomInputTexture: GPUTexture | null = null;
+  _bloomInputView: GPUTextureView | null = null;
   /** Canvas configuration actually applied (format / colour space / tone mapping / usage). */
   presentation?: PresentationState;
   /** Render-resolution governor (frame-time driven); factor 1 = not engaged. */
@@ -285,7 +277,6 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   _f32_1 = new Float32Array(1);
   _f32_2 = new Float32Array(2);
   _f32_3 = new Float32Array(3);
-  _f32_4 = new Float32Array(4);
   _f32_8 = new Float32Array(8);
   _f32_12 = new Float32Array(12);
   _camEye = new Float32Array(3);
@@ -332,6 +323,11 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   passTimers: GpuPassTimers | null = null;
   adaptiveState: AdaptiveQualityControllerState | null = null;
   perfOverlay: PerfOverlay | null = null;
+  private sizer: CanvasSizer | null = null;
+  /** Set by gpuContext's device-loss handler while a recovery is in flight. */
+  _deviceLost?: boolean;
+  _recoveringDevice?: boolean;
+  private disposed = false;
   userGameSettings: GameSettings | null = null;
   frameBudgetMs: number = budgetMsForTarget('FPS_60');
   adaptiveParticleCap: number = 0;
@@ -414,7 +410,6 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     // NEW: Initialize chaos mode
     this.chaosMode = new ChaosModeController();
     this.backgroundRenderer = new BackgroundRenderer(this);
-    this.blockRenderer = new BlockRenderer(this);
     this.postProcessor = new PostProcessor(this);
 
     this.canvasWebGPU = document.createElement("canvas");
@@ -447,14 +442,12 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     this.panelHeight = this.height;
 
     this.state = createEmptyGameState();
-    this.MODELMATRIX = Matrix.mat4.create();
-    this.NORMALMATRIX = Matrix.mat4.create();
     this.VIEWMATRIX = Matrix.mat4.create();
     this.PROJMATRIX = Matrix.mat4.create();
     this.vpMatrix = Matrix.mat4.create();
     if (this.isWebGPU.result) {
       this.element.appendChild(this.canvasWebGPU);
-      window.addEventListener('resize', this.resize.bind(this));
+      this.sizer = new CanvasSizer(this.canvasWebGPU, (size) => this.resize(size));
     } else {
       let divError = document.createElement("div");
       divError.innerText = this.isWebGPU.description;
@@ -470,7 +463,22 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     return view;
   }
 
-  resize() { resizeGpuContext(this); }
+  resize(size?: CanvasSize) { resizeGpuContext(this, size ?? this.sizer?.current()); }
+
+  /**
+   * Tear the view down: stop observing the canvas, destroy every GPU resource and the device, and
+   * remove the DOM it added. Idempotent; a disposed view renders nothing.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.sizer?.dispose();
+    this.sizer = null;
+    disposeViewGpu(this);
+    this.perfOverlay?.destroy();
+    this.perfOverlay = null;
+    this.canvasWebGPU.remove();
+  }
 
   /** True when the canvas was configured with `COPY_SRC` (`?capture`). */
   get canCaptureFrame(): boolean { return this.frameCapture !== undefined; }
@@ -514,7 +522,7 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     }
 
     if (this.device) {
-        void this.renderPlayfield_Border_WebGPU();
+        this.boardPass?.setBorder(this.currentTheme);
         const bgColors = this.currentTheme.backgroundColors;
         this.backgroundRenderer.setThemeColors(bgColors as [number, number, number][]);
     }
@@ -576,6 +584,9 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   }
 
   async preRender() {
+    // Device-loss recovery re-runs this: release the previous device's pass objects first so
+    // nothing from it lingers (the device registry destroys the old device itself).
+    if (this.device) releaseViewGpuResources(this);
     const presentationFormat = await acquireGpuContext(this);
     const probe = buildWebgpuProbe('ts', !!presentationFormat);
     if (!presentationFormat) {
@@ -589,7 +600,7 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     this.frameBudgetMs = budgetMsForTarget(detectFrameBudgetTarget());
 
     const showPerf = this.userGameSettings.showPerfOverlay || isPerfOverlayEnabled();
-    this.perfOverlay = new PerfOverlay(this.element);
+    this.perfOverlay ??= new PerfOverlay(this.element); // one overlay, however many recoveries
     this.perfOverlay.setVisible(showPerf);
 
     await loadBlockTexture(this);
@@ -638,14 +649,15 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     this.frostedGlassUniformBuffer = res.frostedGlassUniformBuffer;
     this.frostedGlassTexture = res.frostedGlassTexture;
     this.frostedGlassTextureView = res.frostedGlassTextureView;
+    this.frostedGlassBindGroup = undefined;
   }
 
   updateFrostedGlassUniforms() {
     if (!this.device || !this.useFrostedGlass) return;
-    this.frostedGlassBindGroup = updateFrostedGlassUniformsImpl(
+    writeFrostedGlassUniforms(this.device, this.frostedGlassUniformBuffer, this.vpMatrix as Float32Array, this.currentTheme.border);
+    this.frostedGlassBindGroup ??= createFrostedGlassBindGroup(
       this.device, this.frostedGlassPipeline, this.frostedGlassUniformBuffer,
       this.sampler, this.frostedGlassTextureView,
-      this.vpMatrix as Float32Array, this.currentTheme.border
     );
   }
 
@@ -654,6 +666,9 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   }
 
   render(dt: number) {
+    // While device-loss recovery rebuilds resources, the view holds a mix of old- and new-device
+    // objects: draw nothing until it finishes (the device-lost overlay is up meanwhile).
+    if (this.disposed || this._deviceLost) return;
     // Decay Fresnel boost if any
     if (this.fresnelParams.hardDropBoost > 0) {
       this.fresnelParams.hardDropBoost *= Math.exp(-dt * 10.0);
@@ -685,7 +700,8 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   syncBoardToGPU(playfield: Int8Array) {
     if (!this.device || !this.boardBuffer) return;
     for (let i = 0; i < 200; i++) {
-      this._boardSyncScratch[i] = playfield[i] > 0 ? playfield[i] : 0;
+      const cell = playfield[i] ?? 0; // a short array reads as empty cells (Int32Array stores 0 for undefined)
+      this._boardSyncScratch[i] = cell > 0 ? cell : 0;
     }
     this.device.queue.writeBuffer(this.boardBuffer, 0, this._boardSyncScratch);
   }
@@ -780,18 +796,6 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   /** @deprecated Use dispatchLineClearAndDissolve */
   dispatchDissolveCompute(commandEncoder: GPUCommandEncoder, dt: number) {
     this.dispatchLineClearAndDissolve(commandEncoder, dt);
-  }
-
-  // Pre-allocated buffer for batched uniform updates (max 200 blocks * 64 floats per block)
-  _uniformBatchBuffer = new Float32Array(200 * 64);
-
-  // Playfield rendering (delegated to viewPlayfield.ts)
-  async renderPlayfield_WebGPU(state: GameState) {
-    this.blockRenderer.updateUniforms(state);
-  }
-
-  async renderPlayfield_Border_WebGPU() {
-    this.blockRenderer.refreshBorder();
   }
 
   CheckWebGPU() {

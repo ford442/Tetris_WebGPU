@@ -10,7 +10,7 @@ import { join } from 'node:path';
  *    raise the baseline in the same PR.
  *  - Removing one also fails it until BASELINE is lowered to match, so the win is locked in.
  */
-const BASELINE = 13;
+const BASELINE = 11;
 
 const ROOT = process.cwd();
 const ESCAPE_HATCH = /\bas any\b|@ts-ignore|@ts-expect-error/g;
@@ -56,10 +56,9 @@ describe('typecheck surface', () => {
     }
   });
 
-  it('npm run typecheck runs the project build and the noUncheckedIndexedAccess ratchet', () => {
+  it('npm run typecheck runs the project build', () => {
     const pkg = JSON.parse(read('package.json')) as { scripts: Record<string, string> };
     expect(pkg.scripts.typecheck).toContain('tsc -b');
-    expect(pkg.scripts.typecheck).toContain('tsconfig.index-access.json');
   });
 
   it('uses Bundler resolution and noImplicitOverride everywhere', () => {
@@ -68,10 +67,10 @@ describe('typecheck surface', () => {
     expect(base).toMatch(/"noImplicitOverride":\s*true/);
   });
 
-  it('the index-access ratchet only grows (src/game and src/wasm stay listed)', () => {
-    const cfg = read('tsconfig.index-access.json');
-    expect(cfg).toMatch(/"noUncheckedIndexedAccess":\s*true/);
-    expect(cfg).toContain('"src/game"');
-    expect(cfg).toContain('"src/wasm"');
+  it('noUncheckedIndexedAccess covers the whole app (src/ + index.ts) and the workers', () => {
+    for (const project of ['tsconfig.src.json', 'tsconfig.workers.json']) {
+      expect(read(project), project).toMatch(/"noUncheckedIndexedAccess":\s*true/);
+    }
+    expect(read('tsconfig.src.json')).toMatch(/"include":\s*\[[^\]]*"src"[^\]]*"index\.ts"/);
   });
 });

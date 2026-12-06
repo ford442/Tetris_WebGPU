@@ -207,11 +207,11 @@ export async function recreateRenderTargets(view: any) {
   view._depthTextureView = view.depthTexture.createView();
 
   if (view._backgroundPassDescriptor?.colorAttachments) {
-    (view._backgroundPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0].view =
+    (view._backgroundPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0]!.view =
       view._offscreenTextureView;
   }
   if (view._mainPassDescriptor?.colorAttachments) {
-    (view._mainPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0].view =
+    (view._mainPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0]!.view =
       view._offscreenTextureView;
   }
   if (view._mainPassDescriptor?.depthStencilAttachment) {
@@ -232,6 +232,8 @@ export async function recreateRenderTargets(view: any) {
     format: presentationFormat,
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
   });
+  // One view per texture: the bloom chain caches its bind groups against this exact object.
+  view._bloomInputView = view._bloomInputTexture.createView();
 }
 
 export interface PostProcessBindGroupView {

@@ -90,6 +90,8 @@ export class GpuChoreRunner {
 
   private scanTexture: GPUTexture | null = null;
   private scanView: GPUTextureView | null = null;
+  /** Scan bind groups, rebuilt only when the source view or the scan target changes (not per scan). */
+  private scanBindGroups: { source: GPUTextureView; scan: GPUTextureView; down: GPUBindGroup; hist: GPUBindGroup } | null = null;
   private scanWidth = 0;
   private scanHeight = 0;
   private sourceWidth = 0;
@@ -169,20 +171,13 @@ export class GpuChoreRunner {
       this.ensureLumaResources(width, height);
       if (!this.scanView || !this.histogramBuffer || !this.readbackBuffer) return false;
 
+      const groups = this.ensureScanBindGroups(sourceView, this.scanView, this.histogramBuffer);
       encoder.clearBuffer(this.histogramBuffer, 0, HISTOGRAM_BYTES);
 
       // 1. Reduce: full-res frame -> quarter-ish scan target.
       const downPass = encoder.beginComputePass({ label: 'chore:downsample_2d' });
       downPass.setPipeline(this.downsamplePipeline!);
-      downPass.setBindGroup(0, this.device.createBindGroup({
-        label: 'chore:downsample_2d:bg',
-        layout: this.downsamplePipeline!.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: sourceView },
-          { binding: 1, resource: this.scanView },
-          { binding: 2, resource: { buffer: this.downsampleUniformBuffer! } },
-        ],
-      }));
+      downPass.setBindGroup(0, groups.down);
       downPass.dispatchWorkgroups(
         tiles(this.scanWidth, CHORE_WORKGROUP_2D),
         tiles(this.scanHeight, CHORE_WORKGROUP_2D),
@@ -192,15 +187,7 @@ export class GpuChoreRunner {
       // 2. Measure: histogram of the reduced frame.
       const histPass = encoder.beginComputePass({ label: 'chore:luma_histogram' });
       histPass.setPipeline(this.lumaPipeline!);
-      histPass.setBindGroup(0, this.device.createBindGroup({
-        label: 'chore:luma_histogram:bg',
-        layout: this.lumaPipeline!.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: this.scanView },
-          { binding: 1, resource: { buffer: this.histogramBuffer } },
-          { binding: 2, resource: { buffer: this.lumaUniformBuffer! } },
-        ],
-      }));
+      histPass.setBindGroup(0, groups.hist);
       histPass.dispatchWorkgroups(
         tiles(this.scanWidth, CHORE_WORKGROUP_2D),
         tiles(this.scanHeight, CHORE_WORKGROUP_2D),
@@ -375,6 +362,7 @@ export class GpuChoreRunner {
     this.downsampleUniformBuffer = null;
     this.scanTexture = null;
     this.scanView = null;
+    this.scanBindGroups = null;
     recordChoreBreadcrumb('chores:destroyed');
   }
 
@@ -455,6 +443,32 @@ export class GpuChoreRunner {
     device.queue.writeBuffer(this.lumaUniformBuffer!, 0, lumaUniforms);
 
     recordChoreBreadcrumb('luma:resized', `${width}x${height} -> ${scanWidth}x${scanHeight}`);
+  }
+
+  private ensureScanBindGroups(source: GPUTextureView, scan: GPUTextureView, histogram: GPUBuffer) {
+    const cached = this.scanBindGroups;
+    if (cached && cached.source === source && cached.scan === scan) return cached;
+    const device = this.device!;
+    const down = device.createBindGroup({
+      label: 'chore:downsample_2d:bg',
+      layout: this.downsamplePipeline!.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: source },
+        { binding: 1, resource: scan },
+        { binding: 2, resource: { buffer: this.downsampleUniformBuffer! } },
+      ],
+    });
+    const hist = device.createBindGroup({
+      label: 'chore:luma_histogram:bg',
+      layout: this.lumaPipeline!.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: scan },
+        { binding: 1, resource: { buffer: histogram } },
+        { binding: 2, resource: { buffer: this.lumaUniformBuffer! } },
+      ],
+    });
+    this.scanBindGroups = { source, scan, down, hist };
+    return this.scanBindGroups;
   }
 
   private ensureCompactPipeline(): GPUComputePipeline {

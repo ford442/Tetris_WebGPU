@@ -4,13 +4,14 @@
  * Handles: frame updates, uniform management, particle updates, and render pass execution
  */
 
+import { uploadPendingParticles } from './particles/upload.js';
+import { isExtremeCamera } from '../dev/extremeCamera.js';
 import * as Matrix from "gl-matrix";
 import { updateFrameUniforms, uploadFrameUniforms } from './viewUniforms.js';
 import { postProcessUniforms } from './postProcessUniforms.js';
 import { lineClearAnimator } from '../effects/lineClearAnimation.js';
 import { BOARD_WORLD_CENTER_Y } from './renderMetrics.js';
 import { SPLIT_BOARD_OFFSETS } from '../versus/splitScreen.js';
-import { updateBorderAudioGlow } from './viewPlayfield.js';
 import type { WebGPUViewHost } from '../view/viewTypes.js';
 import type { FrameUniforms } from './viewUniforms.js';
 import type { Piece } from '../game/pieces.js';
@@ -67,10 +68,11 @@ export function executeRenderLoop(view: WebGPUViewHost, dt: number) {
   }
 
   // Decay the neon burst (3x speed decay)
-  if (view.neonBurstUniform && view.neonBurstUniform[0] > 0) {
-    view.neonBurstUniform[0] *= Math.exp(-dt * 10.0);
-    if (view.neonBurstUniform[0] < 0.01) {
-      view.neonBurstUniform[0] = 0.0;
+  const neonBurst = view.neonBurstUniform;
+  if (neonBurst && neonBurst[0]! > 0) {
+    neonBurst[0] = neonBurst[0]! * Math.exp(-dt * 10.0);
+    if (neonBurst[0] < 0.01) {
+      neonBurst[0] = 0.0;
     }
   }
 
@@ -90,6 +92,10 @@ export function executeRenderLoop(view: WebGPUViewHost, dt: number) {
 
   // Update camera and uniforms
   updateCameraAndUniforms(view, dt, time, clampedDt);
+
+  // Block instances for this frame (all boards). Built before the uniform upload because the
+  // builder also places the magnet centre the block fragment uniforms carry.
+  buildBoardInstances(view);
 
   // Particle upload
   uploadParticles(view);
@@ -150,6 +156,22 @@ export function executeRenderLoop(view: WebGPUViewHost, dt: number) {
 
   updateAdaptiveQuality(view, gpuFrameMs);
   updatePerfOverlay(view, gpuFrameMs, timerSnap ?? null);
+}
+
+/** Fill the board pass's instance list: one board, or both in local versus. */
+function buildBoardInstances(view: WebGPUViewHost) {
+  const pass = view.boardPass;
+  if (!pass) return;
+  pass.beginFrame();
+  const state = view.state;
+  if (!state) return;
+  const stateB = view.splitScreen?.active ? view.splitScreen.stateB : null;
+  if (!stateB) {
+    pass.addBoard(state, view.currentTheme, view.visualEffects, view.visualX, view.visualY);
+    return;
+  }
+  pass.addBoard(state, view.currentTheme, view.visualEffects, view.visualX, view.visualY, SPLIT_BOARD_OFFSETS.left);
+  pass.addBoard(stateB, view.currentTheme, view.visualEffects, view.visualX2 ?? 0, view.visualY2 ?? 0, SPLIT_BOARD_OFFSETS.right);
 }
 
 /**
@@ -265,8 +287,8 @@ function updateCameraAndUniforms(view: WebGPUViewHost, _dt: number, time: number
   let camY = BOARD_WORLD_CENTER_Y + Math.cos(time * 0.3) * 0.25 + 2.0; // Slight downward tilt (+2.0 Y offset)
 
   // Dev/QA: force extreme oblique camera for transparency + mask debugging.
-  // Toggle: localStorage.tetris_debug_extreme_camera = '1'
-  if (typeof localStorage !== 'undefined' && localStorage.getItem('tetris_debug_extreme_camera') === '1') {
+  // Toggle: 'M' (cached; see src/dev/extremeCamera.ts — no storage read per frame).
+  if (isExtremeCamera()) {
     camX = 7.0 + Math.sin(time * 0.15) * 0.25; // shift camera to the side
     camY = BOARD_WORLD_CENTER_Y + 0.7 + Math.cos(time * 0.12) * 0.15; // flatter angle
   }
@@ -309,12 +331,7 @@ function updateCameraAndUniforms(view: WebGPUViewHost, _dt: number, time: number
  */
 function uploadParticles(view: WebGPUViewHost) {
   if (view.particleSystem.pendingUploadCount > 0) {
-    for (let i = 0; i < view.particleSystem.pendingUploadCount; i++) {
-      const index = view.particleSystem.pendingUploadIndices[i];
-      const offset = i * 16;
-      const dataSlice = view.particleSystem.pendingUploads.subarray(offset, offset + 16);
-      view.device.queue.writeBuffer(view.particleStorageBuffer, index * 64, dataSlice);
-    }
+    uploadPendingParticles(view.device.queue, view.particleStorageBuffer, view.particleSystem);
     view.particleSystem.clearPending();
   }
 }
@@ -341,15 +358,15 @@ function updatePostProcessUniforms(view: WebGPUViewHost, time: number) {
   view._postProcessParams.time = time;
   view._postProcessParams.useGlitch = Math.max(view.useGlitch ? 1.0 : 0.0, view.visualEffects.glitchIntensity);
   const shockwaveActive = view.useShockwave !== false;
-  view._postProcessParams.shockwaveCenter[0] = view.visualEffects.shockwaveCenter[0];
-  view._postProcessParams.shockwaveCenter[1] = view.visualEffects.shockwaveCenter[1];
+  view._postProcessParams.shockwaveCenter[0] = view.visualEffects.shockwaveCenter[0]!;
+  view._postProcessParams.shockwaveCenter[1] = view.visualEffects.shockwaveCenter[1]!;
   view._postProcessParams.shockwaveTime = shockwaveActive ? view.visualEffects.shockwaveTimer : 0;
   view._postProcessParams.holdWarp = view.visualEffects.holdWarpTimer;
   view._postProcessParams.blackHoleTime = view.visualEffects.blackHoleTime;
   if (view._postProcessParams.blackHoleCenter) {
     if (view.visualEffects.blackHoleCenter && view.visualEffects.blackHoleCenter.length >= 2) {
-      view._postProcessParams.blackHoleCenter[0] = view.visualEffects.blackHoleCenter[0];
-      view._postProcessParams.blackHoleCenter[1] = view.visualEffects.blackHoleCenter[1];
+      view._postProcessParams.blackHoleCenter[0] = view.visualEffects.blackHoleCenter[0]!;
+      view._postProcessParams.blackHoleCenter[1] = view.visualEffects.blackHoleCenter[1]!;
     } else {
       view._postProcessParams.blackHoleCenter[0] = 0.5;
       view._postProcessParams.blackHoleCenter[1] = 0.5;
@@ -357,10 +374,10 @@ function updatePostProcessUniforms(view: WebGPUViewHost, time: number) {
   }
   
   const currentShockwaveParams = view.visualEffects.getShockwaveParams();
-  view._postProcessParams.shockwaveParams[0] = currentShockwaveParams[0];
-  view._postProcessParams.shockwaveParams[1] = currentShockwaveParams[1];
-  view._postProcessParams.shockwaveParams[2] = currentShockwaveParams[2];
-  view._postProcessParams.shockwaveParams[3] = currentShockwaveParams[3];
+  view._postProcessParams.shockwaveParams[0] = currentShockwaveParams[0]!;
+  view._postProcessParams.shockwaveParams[1] = currentShockwaveParams[1]!;
+  view._postProcessParams.shockwaveParams[2] = currentShockwaveParams[2]!;
+  view._postProcessParams.shockwaveParams[3] = currentShockwaveParams[3]!;
   
   view._postProcessParams.level = view.visualEffects.currentLevel;
   view._postProcessParams.warpSurge = view.visualEffects.warpSurge;
@@ -420,7 +437,7 @@ function updatePostProcessUniforms(view: WebGPUViewHost, time: number) {
   if (pf && pf.length === 20) {
     let minRow = 20;
     for (let r = 0; r < 20; r++) {
-      const row = pf[r];
+      const row = pf[r]!;
       for (let c = 0; c < 10; c++) {
         if (row[c] !== 0) {
           if (r < minRow) minRow = r;
@@ -437,10 +454,10 @@ function updatePostProcessUniforms(view: WebGPUViewHost, time: number) {
 
   // Line clear laser uniforms
   const laserY = view._postProcessParams.lineClearLaserY ?? [0, 0, 0, 0];
-  laserY[0] = view.visualEffects.lineClearLaserY[0];
-  laserY[1] = view.visualEffects.lineClearLaserY[1];
-  laserY[2] = view.visualEffects.lineClearLaserY[2];
-  laserY[3] = view.visualEffects.lineClearLaserY[3];
+  laserY[0] = view.visualEffects.lineClearLaserY[0]!;
+  laserY[1] = view.visualEffects.lineClearLaserY[1]!;
+  laserY[2] = view.visualEffects.lineClearLaserY[2]!;
+  laserY[3] = view.visualEffects.lineClearLaserY[3]!;
   view._postProcessParams.lineClearLaserY = laserY as [number, number, number, number];
   view._postProcessParams.lineClearLaserIntensity = view.visualEffects.lineClearLaserIntensity || 0;
 
@@ -453,7 +470,7 @@ function updatePostProcessUniforms(view: WebGPUViewHost, time: number) {
     for (let c = 0; c < 10; c++) {
       let top = 20.0;
       for (let r = 0; r < 20; r++) {
-        if (pf[r][c] !== 0) {
+        if (pf[r]![c] !== 0) {
           top = r;
           break;
         }
@@ -474,9 +491,6 @@ function updatePostProcessUniforms(view: WebGPUViewHost, time: number) {
     // NEON BRICKLAYER: Add music reactivity to chromatic aberration
     view._postProcessParams.chromaticIntensity += (bands.bass || 0.0) * 0.8 + (bands.mid || 0.0) * 0.3;
   }
-
-  // Drive border glow (per-side pulsing) via the helper in viewPlayfield (uniforms + shader primary).
-  updateBorderAudioGlow(view.vertexUniformBuffer_border || null, 0, 0, 0, view.device || null);
 
   const ppUniforms = postProcessUniforms.pack(view._postProcessParams);
   view.device.queue.writeBuffer(view.postProcessUniformBuffer, 0, ppUniforms);
@@ -516,7 +530,7 @@ function renderBackgroundPass(view: WebGPUViewHost, commandEncoder: GPUCommandEn
   const renderVideo = view.reactiveVideoBackground?.isVideoPlaying ?? false;
   const videoTex = renderVideo ? (view.reactiveVideoBackground?.getExternalVideoTexture() ?? null) : null;
   const clearColors = view.visualEffects.getClearColors();
-  const colorAttachment0 = (view._backgroundPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0];
+  const colorAttachment0 = (view._backgroundPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0]!;
   const clearValue = colorAttachment0.clearValue as GPUColorDict;
   clearValue.r = clearColors.r;
   clearValue.g = clearColors.g;
@@ -535,23 +549,27 @@ function renderFrostedGlassPass(view: WebGPUViewHost, commandEncoder: GPUCommand
   if (!view.useFrostedGlass || !view.frostedGlassPipeline) return;
 
   view.updateFrostedGlassUniforms();
-  const glassPassEncoder = commandEncoder.beginRenderPass({
-    colorAttachments: [{ 
-      view: view._offscreenTextureView, 
-      loadOp: 'load', 
-      storeOp: 'store' 
-    }],
-    depthStencilAttachment: { 
-      view: view._depthTextureView, 
-      depthLoadOp: 'load', 
-      depthStoreOp: 'store' 
-    }
-  });
+  if (!view.frostedGlassBindGroup) return;
+  const glassPassEncoder = commandEncoder.beginRenderPass(frostedGlassPassDescriptor(view));
   glassPassEncoder.setPipeline(view.frostedGlassPipeline);
   glassPassEncoder.setVertexBuffer(0, view.frostedGlassVertexBuffer);
   glassPassEncoder.setBindGroup(0, view.frostedGlassBindGroup);
   glassPassEncoder.draw(6);
   glassPassEncoder.end();
+}
+
+/** Reused descriptor: built once, then only its two views are patched (they change on resize). */
+let frostedGlass: { color: GPURenderPassColorAttachment; depth: GPURenderPassDepthStencilAttachment; descriptor: GPURenderPassDescriptor } | null = null;
+
+function frostedGlassPassDescriptor(view: WebGPUViewHost): GPURenderPassDescriptor {
+  if (!frostedGlass) {
+    const color: GPURenderPassColorAttachment = { view: view._offscreenTextureView, loadOp: 'load', storeOp: 'store' };
+    const depth: GPURenderPassDepthStencilAttachment = { view: view._depthTextureView, depthLoadOp: 'load', depthStoreOp: 'store' };
+    frostedGlass = { color, depth, descriptor: { label: 'frosted glass pass', colorAttachments: [color], depthStencilAttachment: depth } };
+  }
+  frostedGlass.color.view = view._offscreenTextureView;
+  frostedGlass.depth.view = view._depthTextureView;
+  return frostedGlass.descriptor;
 }
 
 /**
@@ -588,20 +606,10 @@ function renderMainPass(
     passEncoder.setBindGroup(0, view.gridBindGroup);
     passEncoder.setVertexBuffer(0, view.gridVertexBuffer);
     passEncoder.draw(view.gridVertexCount);
-
-    view.blockRenderer.updateUniforms(view.state);
-    view.blockRenderer.draw(passEncoder);
-  } else {
-    const boards = [
-      { state: view.state, vx: view.visualX, vy: view.visualY, offset: SPLIT_BOARD_OFFSETS.left },
-      { state: view.splitScreen.stateB, vx: view.visualX2, vy: view.visualY2, offset: SPLIT_BOARD_OFFSETS.right },
-    ];
-    for (const b of boards) {
-      if (!b.state) continue;
-      view.blockRenderer.updateUniforms(b.state, b.vx, b.vy, b.offset);
-      view.blockRenderer.draw(passEncoder);
-    }
   }
+
+  // Border + every board: two instanced draws, whatever the block count.
+  view.boardPass?.encode(passEncoder, view.vpMatrix as Float32Array);
 
   // Particles (only if active and enabled)
   if (view.useParticles !== false && result.hasActiveParticles) {

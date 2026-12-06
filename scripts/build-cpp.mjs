@@ -186,7 +186,7 @@ function webGpuArgs(rung) {
 
 /** Link-time settings, recorded verbatim in build-info.json (no absolute paths). */
 function getLinkFlags() {
-  return buildLinkFlags(CONFIG, MODE);
+  return buildLinkFlags(CONFIG, MODE, { sanitize: MODE === 'debug' && process.env.TETRIS_CPP_SANITIZE === '1' });
 }
 
 function runEmcc(useWebGpuFlag) {

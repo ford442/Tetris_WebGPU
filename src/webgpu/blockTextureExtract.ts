@@ -84,7 +84,7 @@ export function extractBlockTileFromImage(
   const maskImageData = mctx.createImageData(outW, outH);
   const md = maskImageData.data;
   for (let i = 0; i < outW * outH; i++) {
-    const a = bakedAlpha.data[i * 4 + 3];
+    const a = bakedAlpha.data[i * 4 + 3]!;
     md[i * 4 + 0] = a;
     md[i * 4 + 1] = a;
     md[i * 4 + 2] = a;

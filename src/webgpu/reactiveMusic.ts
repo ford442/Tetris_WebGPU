@@ -88,7 +88,7 @@ export class ReactiveMusicSystem {
     this.reactiveLayer = this.createReactiveLayer();
     
     // Start with minor scale
-    this.currentScale = this.scales.minor;
+    this.currentScale = this.scales.minor!;
     
     // Start animation loop
     this.animate();
@@ -241,7 +241,7 @@ export class ReactiveMusicSystem {
   onLevelUp(level: number): void {
     // Key change
     const modIndex = (level % 12) + 24;
-    this.rootNote = 130.81 * this.pitchModCache[modIndex];
+    this.rootNote = 130.81 * this.pitchModCache[modIndex]!;
     this.updateOscillatorFrequencies();
     
     // Intensity boost
@@ -273,7 +273,7 @@ export class ReactiveMusicSystem {
       3: [0, 4, 7, 11],  // Major 7th
       4: [0, 4, 7, 12, 16], // Tetris chord
     };
-    return baseArpeggios[lineCount] || baseArpeggios[1];
+    return baseArpeggios[lineCount] || baseArpeggios[1]!;
   }
 
   private triggerArpeggio(intervals: number[], isEpic: boolean): void {
@@ -282,22 +282,22 @@ export class ReactiveMusicSystem {
     
     intervals.forEach((interval, i) => {
       const cacheIndex = Math.max(0, Math.min(interval + 24, 59));
-      const freq = this.rootNote * this.pitchModCache[cacheIndex];
+      const freq = this.rootNote * this.pitchModCache[cacheIndex]!;
       const time = now + i * speed;
       
       // Lead
-      this.reactiveLayer.oscillators[1].frequency.setValueAtTime(freq, time);
-      this.reactiveLayer.oscillators[2].frequency.setValueAtTime(freq, time);
+      this.reactiveLayer.oscillators[1]!.frequency.setValueAtTime(freq, time);
+      this.reactiveLayer.oscillators[2]!.frequency.setValueAtTime(freq, time);
       
       // Envelope
       const gain = isEpic ? 0.4 : 0.2;
-      this.reactiveLayer.gainNodes[1].gain.setValueAtTime(0, time);
-      this.reactiveLayer.gainNodes[1].gain.linearRampToValueAtTime(gain, time + 0.02);
-      this.reactiveLayer.gainNodes[1].gain.exponentialRampToValueAtTime(0.001, time + 0.15);
+      this.reactiveLayer.gainNodes[1]!.gain.setValueAtTime(0, time);
+      this.reactiveLayer.gainNodes[1]!.gain.linearRampToValueAtTime(gain, time + 0.02);
+      this.reactiveLayer.gainNodes[1]!.gain.exponentialRampToValueAtTime(0.001, time + 0.15);
       
-      this.reactiveLayer.gainNodes[2].gain.setValueAtTime(0, time);
-      this.reactiveLayer.gainNodes[2].gain.linearRampToValueAtTime(gain * 0.7, time + 0.02);
-      this.reactiveLayer.gainNodes[2].gain.exponentialRampToValueAtTime(0.001, time + 0.15);
+      this.reactiveLayer.gainNodes[2]!.gain.setValueAtTime(0, time);
+      this.reactiveLayer.gainNodes[2]!.gain.linearRampToValueAtTime(gain * 0.7, time + 0.02);
+      this.reactiveLayer.gainNodes[2]!.gain.exponentialRampToValueAtTime(0.001, time + 0.15);
     });
   }
 
@@ -305,16 +305,16 @@ export class ReactiveMusicSystem {
     const now = this.ctx.currentTime;
     const freq = this.rootNote / 2;
     
-    this.reactiveLayer.oscillators[0].frequency.setValueAtTime(freq, now);
-    this.reactiveLayer.gainNodes[0].gain.setValueAtTime(0, now);
-    this.reactiveLayer.gainNodes[0].gain.linearRampToValueAtTime(0.5, now + 0.01);
-    this.reactiveLayer.gainNodes[0].gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    this.reactiveLayer.oscillators[0]!.frequency.setValueAtTime(freq, now);
+    this.reactiveLayer.gainNodes[0]!.gain.setValueAtTime(0, now);
+    this.reactiveLayer.gainNodes[0]!.gain.linearRampToValueAtTime(0.5, now + 0.01);
+    this.reactiveLayer.gainNodes[0]!.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
   }
 
   private pitchDive(): void {
     const now = this.ctx.currentTime;
-    this.reactiveLayer.oscillators[1].frequency.setValueAtTime(this.rootNote * 2, now);
-    this.reactiveLayer.oscillators[1].frequency.exponentialRampToValueAtTime(this.rootNote * 0.5, now + 0.5);
+    this.reactiveLayer.oscillators[1]!.frequency.setValueAtTime(this.rootNote * 2, now);
+    this.reactiveLayer.oscillators[1]!.frequency.exponentialRampToValueAtTime(this.rootNote * 0.5, now + 0.5);
   }
 
   private sweepFilter(targetFreq: number, duration: number): void {
@@ -325,15 +325,15 @@ export class ReactiveMusicSystem {
   }
 
   private switchScale(scaleName: string): void {
-    this.currentScale = this.scales[scaleName] || this.scales.minor;
+    this.currentScale = this.scales[scaleName] || this.scales.minor!;
   }
 
   private updateOscillatorFrequencies(): void {
     const now = this.ctx.currentTime;
-    this.reactiveLayer.oscillators[0].frequency.setValueAtTime(this.rootNote / 2, now);
-    this.reactiveLayer.oscillators[1].frequency.setValueAtTime(this.rootNote, now);
-    this.reactiveLayer.oscillators[2].frequency.setValueAtTime(this.rootNote, now);
-    this.reactiveLayer.oscillators[3].frequency.setValueAtTime(this.rootNote * 4, now);
+    this.reactiveLayer.oscillators[0]!.frequency.setValueAtTime(this.rootNote / 2, now);
+    this.reactiveLayer.oscillators[1]!.frequency.setValueAtTime(this.rootNote, now);
+    this.reactiveLayer.oscillators[2]!.frequency.setValueAtTime(this.rootNote, now);
+    this.reactiveLayer.oscillators[3]!.frequency.setValueAtTime(this.rootNote * 4, now);
   }
 
   private fadeGain(gainNode: AudioParam, target: number, duration: number): void {
@@ -366,7 +366,7 @@ export class ReactiveMusicSystem {
 
     // Shimmer volume follows intensity
     const shimmerVol = this.intensity * 0.15;
-    this.reactiveLayer.gainNodes[3].gain.setTargetAtTime(shimmerVol, this.ctx.currentTime, 0.1);
+    this.reactiveLayer.gainNodes[3]!.gain.setTargetAtTime(shimmerVol, this.ctx.currentTime, 0.1);
 
     // Decay intensity
     this.targetIntensity = Math.max(0.3, this.targetIntensity * 0.995);
@@ -412,9 +412,9 @@ export class ReactiveMusicSystem {
     // Simple 3-band split (tuned for 32-bin fft from fftSize=64)
     const bassEnd = Math.min(8, n);
     const midEnd = Math.min(20, n);
-    for (let i = 0; i < bassEnd; i++) bass += this._fftData[i];
-    for (let i = bassEnd; i < midEnd; i++) mid += this._fftData[i];
-    for (let i = midEnd; i < n; i++) treble += this._fftData[i];
+    for (let i = 0; i < bassEnd; i++) bass += this._fftData[i]!;
+    for (let i = bassEnd; i < midEnd; i++) mid += this._fftData[i]!;
+    for (let i = midEnd; i < n; i++) treble += this._fftData[i]!;
 
     const bassN = bassEnd;
     const midN = midEnd - bassEnd;

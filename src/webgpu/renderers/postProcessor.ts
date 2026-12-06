@@ -4,6 +4,8 @@ type PostProcessView = {
   useMultiPassBloom: boolean;
   bloomEnabled: boolean;
   _bloomInputTexture: GPUTexture | null;
+  /** View of `_bloomInputTexture`, recreated with it (on resize), never per frame. */
+  _bloomInputView: GPUTextureView | null;
   _ppPassDescriptor: GPURenderPassDescriptor;
   postProcessPipeline: GPURenderPipeline;
   postProcessBindGroup: GPUBindGroup;
@@ -55,10 +57,12 @@ export class PostProcessor {
       void viewMatrix;
     }
 
-    if ((this.view.useMultiPassBloom && this.view.bloomEnabled && this.view._bloomInputTexture)
-      || ((this.view.hdrPlayfield || this.view.presentation?.info.hdr) && this.view._bloomInputTexture)) {
-      const ppColorAttachment0 = (this.view._ppPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0];
-      ppColorAttachment0.view = this.view._bloomInputTexture.createView();
+    const bloomInput = this.view._bloomInputTexture;
+    const bloomInputView = this.view._bloomInputView;
+    if (bloomInput && bloomInputView && ((this.view.useMultiPassBloom && this.view.bloomEnabled)
+      || this.view.hdrPlayfield || this.view.presentation?.info.hdr)) {
+      const ppColorAttachment0 = (this.view._ppPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0]!;
+      ppColorAttachment0.view = bloomInputView;
 
       this.view._ppPassDescriptor.timestampWrites = passTimers?.passWrites('postProcess');
       const ppPassEncoder = commandEncoder.beginRenderPass(this.view._ppPassDescriptor);
@@ -68,7 +72,6 @@ export class PostProcessor {
       ppPassEncoder.draw(6);
       ppPassEncoder.end();
 
-      const bloomInputView = this.view._bloomInputTexture.createView();
 
       // Measure the composited frame *before* bloom consumes it: the luma chore
       // is what the bloom threshold is derived from, so it has to see the same
@@ -77,8 +80,8 @@ export class PostProcessor {
       this.view.gpuChores?.encodeLumaScan(
         commandEncoder,
         bloomInputView,
-        this.view._bloomInputTexture.width,
-        this.view._bloomInputTexture.height,
+        bloomInput.width,
+        bloomInput.height,
       );
 
       const screenTexture = (this.view.presentTexture?.() ?? this.view.ctxWebGPU.getCurrentTexture());
@@ -97,7 +100,7 @@ export class PostProcessor {
 
     const screenTexture = (this.view.presentTexture?.() ?? this.view.ctxWebGPU.getCurrentTexture());
     const textureViewScreen = screenTexture.createView();
-    const ppColorAttachment0 = (this.view._ppPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0];
+    const ppColorAttachment0 = (this.view._ppPassDescriptor.colorAttachments as GPURenderPassColorAttachment[])[0]!;
     ppColorAttachment0.view = textureViewScreen;
 
     this.view._ppPassDescriptor.timestampWrites = passTimers?.passWrites('postProcess');

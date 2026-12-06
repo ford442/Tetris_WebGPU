@@ -75,6 +75,6 @@ export const MaterialThemes: Record<string, Material[]> = {
 };
 
 export const getPieceMaterial = (_theme: string, pieceType: number): Material => {
-  const themeSet = MaterialThemes.imageSampled;
-  return themeSet[pieceType] || Materials.imageSampled;
+  const themeSet = MaterialThemes.imageSampled!;
+  return themeSet[pieceType] || Materials.imageSampled!;
 };

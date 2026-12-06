@@ -31,10 +31,19 @@ export function settingsToFlags(settings) {
   return Object.entries(settings).flatMap(([key, value]) => ['-s', `${key}=${value}`]);
 }
 
-/** Link flags exactly as passed to emcc (and recorded in build-info.json). */
-export function linkFlags(config, mode) {
+/**
+ * Link flags exactly as passed to emcc (and recorded in build-info.json).
+ * `sanitize`: emcc refuses `-fsanitize=address` together with SAFE_HEAP, and ASan already
+ * checks every heap access, so a sanitizer build drops SAFE_HEAP.
+ *
+ * @param {any} config
+ * @param {string} mode
+ * @param {{ sanitize?: boolean }} [options]
+ */
+export function linkFlags(config, mode, { sanitize = false } = {}) {
   const settings = { ...config.link.settings };
   if (mode === 'debug') Object.assign(settings, config.link.debugSettings ?? {});
+  if (sanitize) delete settings.SAFE_HEAP;
   return [
     ...settingsToFlags(settings),
     '-s', `EXPORTED_FUNCTIONS=${JSON.stringify(exportedFunctions(config))}`,

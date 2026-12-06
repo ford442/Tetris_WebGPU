@@ -20,6 +20,8 @@ function stubPostProcessView(options: { chores?: unknown; bloom?: boolean } = {}
       height: 720,
       createView: vi.fn(() => bloomInputView),
     },
+    // Cached alongside the texture (recreated on resize), so render() never calls createView().
+    _bloomInputView: bloomInputView,
     _ppPassDescriptor: { colorAttachments: [{ view: undefined }] },
     postProcessPipeline: {},
     postProcessBindGroup: {},
@@ -49,6 +51,7 @@ describe('post-process pass feeds the luma chore', () => {
     // Same texture the bloom threshold pass reads, at its real size.
     expect(passedView).toBe(bloomInputView);
     expect([width, height]).toEqual([1280, 720]);
+    expect(view._bloomInputTexture.createView).not.toHaveBeenCalled();
     expect(encodeLumaScan.mock.invocationCallOrder[0])
       .toBeLessThan(bloomRender.mock.invocationCallOrder[0]);
   });

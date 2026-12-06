@@ -38,6 +38,9 @@ import { CppRendererLoader, RendererBackend } from './CppRendererLoader.js';
 import type { GpuDeviceLifecycleHost } from '../webgpu/gpuContext.js';
 import { drawPlayfield2D, drawWipBanner } from './placeholderDraw.js';
 import { buildWebgpuProbe } from '../webgpu/bootProbe.js';
+import { CanvasSizer, type CanvasSize } from '../view/canvasSizing.js';
+import { resolveBackingSize } from '../webgpu/renderResolution.js';
+import { loadGameSettings, type GameSettings } from '../config/gameSettings.js';
 
 const noopParticleSystem = {
   emitParticles: () => {},
@@ -109,7 +112,7 @@ export default class EmscriptenView implements IView, ViewEventHost {
     this.state = createEmptyGameState();
 
     this.element.appendChild(this.canvasWebGPU);
-    window.addEventListener('resize', this.resize.bind(this));
+    this.sizer = new CanvasSizer(this.canvasWebGPU, (size) => this.resize(size));
   }
 
   static async create(
@@ -127,6 +130,7 @@ export default class EmscriptenView implements IView, ViewEventHost {
   }
 
   private rendererBadge: HTMLDivElement | null = null;
+  private sizer: CanvasSizer | null = null;
 
   private async init(): Promise<void> {
     const lifecycleHost: GpuDeviceLifecycleHost = {
@@ -190,6 +194,8 @@ export default class EmscriptenView implements IView, ViewEventHost {
 
   /** Tear down DOM the view added, for a caller that hard-fails on `!isGpuReady`. */
   dispose(): void {
+    this.sizer?.dispose();
+    this.sizer = null;
     this.canvasWebGPU.remove();
     this.rendererBadge?.remove();
   }
@@ -209,18 +215,32 @@ export default class EmscriptenView implements IView, ViewEventHost {
     this.rendererBadge = badge;
   }
 
-  private applyCanvasSize(cssWidth: number, cssHeight: number): void {
-    const dpr = window.devicePixelRatio || 1;
-    this.canvasWebGPU.width = Math.floor(cssWidth * dpr);
-    this.canvasWebGPU.height = Math.floor(cssHeight * dpr);
+  /** Same render-resolution policy as the TS renderers (DPR ceiling, pixel budget, texture limit). */
+  private applyCanvasSize(cssWidth: number, cssHeight: number, size?: CanvasSize): void {
+    let quality: GameSettings['quality'] = 'ultra';
+    try {
+      quality = loadGameSettings().quality;
+    } catch {
+      /* keep the default tier */
+    }
+    const backing = resolveBackingSize({
+      cssWidth,
+      cssHeight,
+      devicePixelRatio: size?.devicePixelRatio ?? (window.devicePixelRatio || 1),
+      renderScale: 1,
+      quality,
+      devicePixelSize: size?.devicePixelSize,
+    });
+    this.canvasWebGPU.width = backing.width;
+    this.canvasWebGPU.height = backing.height;
     this.canvasWebGPU.style.width = `${cssWidth}px`;
     this.canvasWebGPU.style.height = `${cssHeight}px`;
   }
 
-  resize(): void {
-    this.width = window.innerWidth;
-    this.height = window.innerHeight;
-    this.applyCanvasSize(this.width, this.height);
+  resize(size: CanvasSize | undefined = this.sizer?.current()): void {
+    this.width = size?.cssWidth ?? window.innerWidth;
+    this.height = size?.cssHeight ?? window.innerHeight;
+    this.applyCanvasSize(this.width, this.height, size);
     this.visualEffects.updateVideoPosition(this.width, this.height);
     if (this.cppModuleReady) {
       CppRendererLoader.resize(this.canvasWebGPU.width, this.canvasWebGPU.height);
@@ -316,7 +336,6 @@ export default class EmscriptenView implements IView, ViewEventHost {
     this.dualState = { state1, ghostY1, offset1, state2, ghostY2, offset2 };
   }
 
-  renderPlayfield_WebGPU(_state: GameState): void {}
 
   renderEndScreen(state: GameState): void {
     handleRenderEndScreen(this, state);

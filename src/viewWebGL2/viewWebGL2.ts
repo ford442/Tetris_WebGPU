@@ -7,6 +7,7 @@ import type { ViewEventHost } from '../view/viewTypes.js';
 import { buildPlayfieldInstances } from '../view/playfieldInstances.js';
 import { GLBlockRenderer } from './glBlockRenderer.js';
 import { GLBloom, computeBloomParams } from './glBloom.js';
+import { CanvasSizer, type CanvasSize } from '../view/canvasSizing.js';
 import { themes, type ThemeColors, type Themes } from '../webgpu/themes.js';
 import {
   BOARD_WORLD_CENTER_X,
@@ -54,6 +55,15 @@ export default class ViewWebGL2 implements IView, ViewEventHost {
   canvasWebGPU: HTMLCanvasElement;
   currentTheme: ThemeColors = themes.imageSampled;
   state: GameState = createEmptyGameState();
+  /**
+   * Versus split-screen state. VersusController writes it on whatever view it was given; this
+   * renderer draws board A only, but must carry the field so starting a versus match cannot throw.
+   */
+  splitScreen: { active: boolean; stateB: GameState | null; previousActivePieceB: Piece | null } = {
+    active: false,
+    stateB: null,
+    previousActivePieceB: null,
+  };
   visualEffects: VisualEffects;
   reactiveVideoBackground: ReactiveVideoBackground;
   particleSystem = noopParticleSystem;
@@ -73,6 +83,8 @@ export default class ViewWebGL2 implements IView, ViewEventHost {
   private blockRenderer!: GLBlockRenderer;
   /** Null when bloom couldn't be set up (blocks still render, just without glow). */
   private bloom: GLBloom | null = null;
+  private sizer: CanvasSizer | null = null;
+  private disposed = false;
   private ready = false;
   private startTime = performance.now();
 
@@ -122,7 +134,23 @@ export default class ViewWebGL2 implements IView, ViewEventHost {
     this.state = createEmptyGameState();
 
     this.element.appendChild(this.canvasWebGPU);
-    window.addEventListener('resize', this.resize.bind(this));
+    this.sizer = new CanvasSizer(this.canvasWebGPU, (size) => this.resize(size));
+  }
+
+  /**
+   * Tear the view down: stop observing the canvas, free the GL objects (losing the context frees
+   * everything the block renderer allocated too) and remove the canvas. Idempotent.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.ready = false;
+    this.sizer?.dispose();
+    this.sizer = null;
+    this.bloom?.dispose();
+    this.bloom = null;
+    this.gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    this.canvasWebGPU.remove();
   }
 
   static async create(
@@ -165,17 +193,18 @@ export default class ViewWebGL2 implements IView, ViewEventHost {
     renderLogger.info('WebGL2 fallback renderer initialized');
   }
 
-  resize(): void {
-    this.width = window.innerWidth;
-    this.height = window.innerHeight;
+  resize(size: CanvasSize | undefined = this.sizer?.current()): void {
+    this.width = size?.cssWidth ?? window.innerWidth;
+    this.height = size?.cssHeight ?? window.innerHeight;
     // Same render-resolution policy as the WebGPU path (DPR ceiling, pixel budget, texture limit).
     const backing = resolveBackingSize({
       cssWidth: this.width,
       cssHeight: this.height,
-      devicePixelRatio: window.devicePixelRatio || 1,
+      devicePixelRatio: size?.devicePixelRatio ?? (window.devicePixelRatio || 1),
       renderScale: 1,
       quality: loadGameSettings().quality,
       maxTextureDimension: this.gl?.getParameter(this.gl.MAX_TEXTURE_SIZE) as number | undefined,
+      devicePixelSize: size?.devicePixelSize,
     });
     this.canvasWebGPU.width = backing.width;
     this.canvasWebGPU.height = backing.height;
@@ -252,7 +281,6 @@ export default class ViewWebGL2 implements IView, ViewEventHost {
   }
 
   /** No-op for WebGL2 — playfield instances are built during render(). */
-  renderPlayfield_WebGPU(_state: GameState): void {}
 
   renderEndScreen(state: GameState): void {
     handleRenderEndScreen(this, state);

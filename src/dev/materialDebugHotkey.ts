@@ -34,7 +34,7 @@ export interface MaterialDebugTarget {
 /** Next view in the cycle (exported for tests — no DOM needed). */
 export function nextMaterialDebugView(current: number): number {
   const index = CYCLE.indexOf(current as (typeof CYCLE)[number]);
-  return CYCLE[(index + 1) % CYCLE.length];
+  return CYCLE[(index + 1) % CYCLE.length]!;
 }
 
 export function materialDebugViewLabel(mode: number): string {

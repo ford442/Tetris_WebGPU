@@ -16,7 +16,7 @@ describe('build-cpp outputs', () => {
     expect(src).toContain('build-info.json');
     expect(src).toContain('compile_commands.json');
     // Debug link settings live in cpp/build.config.json, which build-cpp.mjs reads.
-    expect(src).toContain('buildLinkFlags(CONFIG, MODE)');
+    expect(src).toContain('buildLinkFlags(CONFIG, MODE, ');
     expect(readFileSync(join(ROOT, 'cpp/build.config.json'), 'utf8')).toContain('SAFE_HEAP');
     expect(src).toContain('wasmBytes');
     expect(src).toContain('jsBytes');

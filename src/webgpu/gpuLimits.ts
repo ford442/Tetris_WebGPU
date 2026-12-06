@@ -6,9 +6,11 @@
  *
  *  - `maxStorageBuffersPerShaderStage` 4 / workgroup 64: the line-clear and particle
  *    compute shaders (see `REQUIRED_GPU_LIMITS` in `gpuContext.ts`).
- *  - `maxBindGroups` 1: every shader in `src/` and `cpp/src/shaders/` uses `@group(0)`
- *    only (`tests/gpu-limits.test.ts` greps for it, so a second group fails there
- *    first, not in a browser).
+ *  - `maxBindGroups` 2: the block pipeline splits its bindings by update rate into
+ *    `@group(0)` frame and `@group(1)` material (`shaders/block/bindings.ts`); every
+ *    other shader in `src/` and `cpp/src/shaders/` uses `@group(0)` only.
+ *    `tests/gpu-limits.test.ts` greps for the highest group, so a third fails there
+ *    first, not in a browser.
  *  - `maxTextureDimension2D`: the full-screen chain (offscreen, bloom input, backdrop,
  *    bloom pyramid) is canvas-sized. The default 8192 is enough unless the render-
  *    resolution policy can ask for more on this screen — only then is it raised.

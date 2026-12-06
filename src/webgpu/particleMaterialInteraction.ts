@@ -178,8 +178,8 @@ export class ParticleMaterialInteraction {
     let index = 0;
     for (const [key, interaction] of this.activeInteractions) {
       if (index < this._activeInteractionsArray.length) {
-        this._activeInteractionsArray[index].key = key;
-        this._activeInteractionsArray[index].interaction = interaction;
+        this._activeInteractionsArray[index]!.key = key;
+        this._activeInteractionsArray[index]!.interaction = interaction;
       } else {
         this._activeInteractionsArray.push({ key, interaction });
       }

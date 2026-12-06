@@ -81,8 +81,8 @@ export function resampleRgba(
       const i11 = (y1 * sw + x1) * 4;
 
       for (let c = 0; c < 4; c++) {
-        const top = data[i00 + c] * (1 - wx) + data[i01 + c] * wx;
-        const bottom = data[i10 + c] * (1 - wx) + data[i11 + c] * wx;
+        const top = data[i00 + c]! * (1 - wx) + data[i01 + c]! * wx;
+        const bottom = data[i10 + c]! * (1 - wx) + data[i11 + c]! * wx;
         out[o + c] = Math.round(top * (1 - wy) + bottom * wy);
       }
     }

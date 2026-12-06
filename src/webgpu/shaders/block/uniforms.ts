@@ -2,7 +2,7 @@
  * Block shader uniform layouts — DERIVED from the WGSL, not mirrored from it.
  *
  *   FragmentUniforms  ../wgsl/block/uniforms.wgsl   one per frame, written by name, one upload
- *   VertexUniforms    ../wgsl/block/vertex.wgsl     one per block, packed into a batch buffer
+ *   VertexUniforms    ../wgsl/block/vertex.wgsl     one per frame (view-projection; per-block data is instanced)
  *
  * There is no offset or size constant in this file on purpose. See `src/webgpu/uniformBlock.ts` for
  * the failure this replaced, and `tests/uniform-layout-dawn.test.ts` for the proof, on a real device,
@@ -72,13 +72,13 @@ export function createBlockFragmentUniforms(): BlockFragmentUniforms {
   });
 }
 
-export const BLOCK_VERTEX_FIELDS = ['viewProjectionMatrix', 'modelMatrix', 'normalMatrix', 'colorVertex'] as const;
+export const BLOCK_VERTEX_FIELDS = ['viewProjectionMatrix'] as const;
 export type BlockVertexField = (typeof BLOCK_VERTEX_FIELDS)[number];
 
 export interface BlockVertexLayout {
   /** `VertexUniforms` size in bytes (the bind group's `size`). */
   size: number;
-  /** Member offsets in FLOATS, for packing into a `Float32Array` batch. */
+  /** Member offsets in FLOATS. */
   floatOffsets: Readonly<Record<BlockVertexField, number>>;
 }
 
@@ -102,8 +102,3 @@ export function blockVertexLayout(): BlockVertexLayout {
   return vertexLayout;
 }
 
-/**
- * Bytes between two blocks' vertex uniforms in the shared batch buffer: WebGPU's default
- * `minUniformBufferOffsetAlignment`. A dynamic offset, so it is a device rule, not a layout fact.
- */
-export const BLOCK_VERTEX_UNIFORM_STRIDE = 256;

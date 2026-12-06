@@ -23,6 +23,8 @@ export interface IView {
   useWireframe?: boolean;
 
   render(dt: number): void;
+  /** Release the renderer: listeners, GPU resources/device, and the DOM it added. Idempotent. */
+  dispose?(): void;
   renderMainScreen(state: GameState): void;
   renderDualScreen?(state1: GameState, state2: GameState, offset1: [number, number], offset2: [number, number], ghostY1?: number, ghostY2?: number): void;
   renderEndScreen(state: GameState): void;

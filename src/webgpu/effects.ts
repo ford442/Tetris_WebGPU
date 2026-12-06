@@ -104,7 +104,7 @@ export class VisualEffects {
     levelUpFlashColor: [number, number, number] = [0.2, 0.6, 1.0];
     levelUpFlashIntensity: number = 0;
 
-    // Magnetic UV wobble for placed blocks near active piece (set each frame in viewPlayfield; vanishes on lock when !activePiece)
+    // Magnetic UV wobble for placed blocks near active piece (set each frame by blockInstances.ts; vanishes on lock when !activePiece)
     magnetWorldX: number = 0;
     magnetWorldY: number = 0;
     magnetStrength: number = 0;

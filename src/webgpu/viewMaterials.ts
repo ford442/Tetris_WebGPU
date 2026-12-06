@@ -48,9 +48,9 @@ export function setMaterialTheme(view: MaterialViewLike, _themeName?: string, _p
   const bgColors = view.currentTheme.backgroundColors;
   if (bgColors && view.backgroundUniforms) {
     const { color1, color2, color3 } = view.backgroundUniforms.views;
-    color1.set(bgColors[0]);
-    color2.set(bgColors[1]);
-    color3.set(bgColors[2]);
+    color1.set(bgColors[0]!);
+    color2.set(bgColors[1]!);
+    color3.set(bgColors[2]!);
   }
 
   renderLogger.info('Using imageSampled material (block.png)');
@@ -177,7 +177,7 @@ export function renderMaterialBlock(
 
   const { blocks } = piece;
   const bs = blockSize * slotScale;
-  const offsetX = (w - blocks[0].length * bs) / 2;
+  const offsetX = (w - blocks[0]!.length * bs) / 2;
   const offsetY = (h - blocks.length * bs) / 2;
 
   blocks.forEach((row: number[], y: number) => {
@@ -187,9 +187,9 @@ export function renderMaterialBlock(
       if (!color) return;
       const px = offsetX + x * bs;
       const py = offsetY + y * bs;
-      const r = Math.floor(color[0] * 255);
-      const g = Math.floor(color[1] * 255);
-      const b = Math.floor(color[2] * 255);
+      const r = Math.floor(color[0]! * 255);
+      const g = Math.floor(color[1]! * 255);
+      const b = Math.floor(color[2]! * 255);
 
       const grad = ctx.createLinearGradient(px, py, px + bs, py + bs);
       grad.addColorStop(0, `rgba(${Math.min(255, r + 40)}, ${Math.min(255, g + 40)}, ${Math.min(255, b + 40)}, 1)`);
@@ -232,7 +232,7 @@ export function renderNextQueue(
     ctx.beginPath();
     ctx.rect(0, slotTop, w, slotH);
     ctx.clip();
-    const piece = queue[i];
+    const piece = queue[i]!;
     let minX = Infinity, minY = Infinity, maxX = -1, maxY = -1;
     piece.blocks.forEach((row, y) => row.forEach((value, x) => {
       if (value > 0) {
@@ -258,9 +258,9 @@ export function renderNextQueue(
         if (!color) return;
         const px = offsetX + (x - minX) * bs;
         const py = offsetY + (y - minY) * bs;
-        const r = Math.floor(color[0] * 255);
-        const g = Math.floor(color[1] * 255);
-        const b = Math.floor(color[2] * 255);
+        const r = Math.floor(color[0]! * 255);
+        const g = Math.floor(color[1]! * 255);
+        const b = Math.floor(color[2]! * 255);
         const grad = ctx.createLinearGradient(px, py, px + bs, py + bs);
         grad.addColorStop(0, `rgba(${Math.min(255, r + 35)}, ${Math.min(255, g + 35)}, ${Math.min(255, b + 35)}, 1)`);
         grad.addColorStop(1, `rgb(${Math.floor(r * 0.6)}, ${Math.floor(g * 0.6)}, ${Math.floor(b * 0.6)})`);

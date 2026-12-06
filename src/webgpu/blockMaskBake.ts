@@ -52,7 +52,7 @@ export function bakeMetalMaskAlpha(
     let minA = Number.POSITIVE_INFINITY;
     let maxA = Number.NEGATIVE_INFINITY;
     for (let i = 0; i < n; i++) {
-      const a = maskData[i * 4 + 3];
+      const a = maskData[i * 4 + 3]!;
       minA = Math.min(minA, a);
       maxA = Math.max(maxA, a);
     }
@@ -64,8 +64,8 @@ export function bakeMetalMaskAlpha(
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const idx = y * width + x;
-        const r = maskData[idx * 4 + 0] / 255;
-        const a = maskData[idx * 4 + 3] / 255;
+        const r = maskData[idx * 4 + 0]! / 255;
+        const a = maskData[idx * 4 + 3]! / 255;
         const metalValue = useAlpha ? a : r;
         metal[idx] = metalValue >= maskThreshold ? 1 : 0;
       }
@@ -98,7 +98,7 @@ export function bakeMetalMaskAlpha(
       keep.set(metal);
     } else {
       while (head < tail) {
-        const idx = queue[head++];
+        const idx = queue[head++]!;
         const x = idx % width;
         const y = Math.floor(idx / width);
 
@@ -163,9 +163,9 @@ export function bakeMetalMaskAlpha(
     for (let x = 0; x < width; x++) {
       const idx = y * width + x;
       const i4 = idx * 4;
-      const r = data[i4 + 0] / 255;
-      const g = data[i4 + 1] / 255;
-      const b = data[i4 + 2] / 255;
+      const r = data[i4 + 0]! / 255;
+      const g = data[i4 + 1]! / 255;
+      const b = data[i4 + 2]! / 255;
 
       const luma = 0.299 * r + 0.587 * g + 0.114 * b;
 
@@ -247,15 +247,15 @@ export function bakeMetalMaskAlpha(
   const histBins = 256;
   const hist = new Uint32Array(histBins);
   for (let i = 0; i < n; i++) {
-    const tn = (scalar[i] - minS) / range; // ~[0,1]
+    const tn = (scalar[i]! - minS) / range; // ~[0,1]
     const t = clamp01(tn);
     const b = Math.min(histBins - 1, Math.max(0, Math.floor(t * (histBins - 1))));
-    hist[b]++;
+    hist[b]!++;
   }
 
   const total = n;
   let sum = 0;
-  for (let i = 0; i < histBins; i++) sum += i * hist[i];
+  for (let i = 0; i < histBins; i++) sum += i * hist[i]!;
 
   let sumB = 0;
   let wB = 0;
@@ -264,11 +264,11 @@ export function bakeMetalMaskAlpha(
   let bestBin = 0;
 
   for (let t = 0; t < histBins; t++) {
-    wB += hist[t];
+    wB += hist[t]!;
     if (wB === 0) continue;
     wF = total - wB;
     if (wF === 0) break;
-    sumB += t * hist[t];
+    sumB += t * hist[t]!;
 
     const mB = sumB / wB;
     const mF = (sum - sumB) / wF;
@@ -284,7 +284,7 @@ export function bakeMetalMaskAlpha(
   // Initial binary metal mask.
   const metal = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
-    const tn = (scalar[i] - minS) / range;
+    const tn = (scalar[i]! - minS) / range;
     metal[i] = tn > thresholdNorm ? 1 : 0;
   }
 
@@ -313,10 +313,10 @@ export function bakeMetalMaskAlpha(
   if (tail === 0) {
     // Threshold may have inverted or the crop is degenerate.
     // Keep all metal so alpha isn't empty.
-    for (let i = 0; i < n; i++) keep[i] = metal[i];
+    for (let i = 0; i < n; i++) keep[i] = metal[i]!;
   } else {
     while (head < tail) {
-      const idx = queue[head++];
+      const idx = queue[head++]!;
       const x = idx % width;
       const y = Math.floor(idx / width);
 
@@ -419,7 +419,7 @@ export function maskAlphaHistogram(
   let halo = 0;
   const total = alphaOrRgba.length / step;
   for (let i = 0; i < total; i++) {
-    const a = alphaOrRgba[i * step + alphaOffset];
+    const a = alphaOrRgba[i * step + alphaOffset]!;
     if (a >= 128) metal++;
     else glass++;
     if (a > 0 && a < 255) halo++;
@@ -440,7 +440,7 @@ function applyFeatheredAlpha(
 
   // Start from binary keep mask.
   let alpha = new Float32Array(n);
-  for (let i = 0; i < n; i++) alpha[i] = keep[i];
+  for (let i = 0; i < n; i++) alpha[i] = keep[i]!;
 
   // Separable box blur (fast and stable).
   const tmp = new Float32Array(n);
@@ -450,7 +450,7 @@ function applyFeatheredAlpha(
       let sum = 0;
       for (let k = -r; k <= r; k++) {
         const xx = clampInt(x + k, 0, width - 1);
-        sum += alpha[row + xx];
+        sum += alpha[row + xx]!;
       }
       tmp[row + x] = sum / kernel;
     }
@@ -462,7 +462,7 @@ function applyFeatheredAlpha(
       let sum = 0;
       for (let k = -r; k <= r; k++) {
         const yy = clampInt(y + k, 0, height - 1);
-        sum += tmp[yy * width + x];
+        sum += tmp[yy * width + x]!;
       }
       alpha[row + x] = sum / kernel;
     }
@@ -470,7 +470,7 @@ function applyFeatheredAlpha(
 
   // Write blurred mask back into the alpha channel.
   for (let i = 0; i < n; i++) {
-    data[i * 4 + 3] = Math.round(clamp01(alpha[i]) * 255);
+    data[i * 4 + 3] = Math.round(clamp01(alpha[i]!) * 255);
   }
 }
 

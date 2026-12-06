@@ -72,15 +72,17 @@ describe('createView: auto falls back to WebGL2 only when WebGPU has no adapter'
 
   it('adapter exists but the device/view fails -> still fatal, no WebGL2 rescue', async () => {
     stubBrowser({ gpu: { requestAdapter: vi.fn(async () => ({})) } });
-    webgpuCreate.mockResolvedValue({ rendererName: 'webgpu', isWebGPU: { result: false, description: 'device lost' } });
+    const dispose = vi.fn();
+    webgpuCreate.mockResolvedValue({ rendererName: 'webgpu', isWebGPU: { result: false, description: 'device lost' }, dispose });
     await expect(createView(...ARGS)).rejects.toThrow(/WebGPU unavailable/);
+    expect(dispose).toHaveBeenCalledTimes(1); // the failed view's device, canvas and listeners are released
     expect(showOverlay).toHaveBeenCalledTimes(1);
     expect(webgl2Create).not.toHaveBeenCalled();
   });
 
   it('explicit ?renderer=webgpu with no adapter is still fatal', async () => {
     stubBrowser({ search: '?renderer=webgpu', gpu: { requestAdapter: vi.fn(async () => null) } });
-    webgpuCreate.mockResolvedValue({ rendererName: 'webgpu', isWebGPU: { result: false, description: 'no-adapter' } });
+    webgpuCreate.mockResolvedValue({ rendererName: 'webgpu', isWebGPU: { result: false, description: 'no-adapter' }, dispose: vi.fn() });
     await expect(createView(...ARGS)).rejects.toThrow(/WebGPU unavailable/);
     expect(showOverlay).toHaveBeenCalledTimes(1);
     expect(webgl2Create).not.toHaveBeenCalled();

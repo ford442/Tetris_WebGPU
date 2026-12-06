@@ -64,7 +64,7 @@ type MaskLabParams = {
 function parseHexColor(hex: string): { r: number; g: number; b: number } {
   const m = hex.trim().match(/^#?([0-9a-f]{6})$/i);
   if (!m) return { r: 1, g: 1, b: 1 };
-  const v = m[1];
+  const v = m[1]!;
   const r = parseInt(v.slice(0, 2), 16) / 255;
   const g = parseInt(v.slice(2, 4), 16) / 255;
   const b = parseInt(v.slice(4, 6), 16) / 255;
@@ -205,7 +205,7 @@ function renderMaskOverlay(
   const d = base.data;
 
   for (let i = 0; i < w * h; i++) {
-    const a = maskData[i * 4] / 255; // grayscale (r=g=b)
+    const a = maskData[i * 4]! / 255; // grayscale (r=g=b)
     const metal = a;
     const glass = 1 - a;
     const t = metalOrGlass === 'metal' ? metal : glass;
@@ -213,9 +213,9 @@ function renderMaskOverlay(
     // Overlay intensity. Keeps visualization clear without destroying base detail.
     const k = Math.pow(t, 0.85) * 0.85;
     const idx = i * 4;
-    d[idx + 0] = d[idx + 0] * (1 - k) + overlay.r * 255 * k;
-    d[idx + 1] = d[idx + 1] * (1 - k) + overlay.g * 255 * k;
-    d[idx + 2] = d[idx + 2] * (1 - k) + overlay.b * 255 * k;
+    d[idx + 0] = d[idx + 0]! * (1 - k) + overlay.r * 255 * k;
+    d[idx + 1] = d[idx + 1]! * (1 - k) + overlay.g * 255 * k;
+    d[idx + 2] = d[idx + 2]! * (1 - k) + overlay.b * 255 * k;
   }
 
   outCtx.putImageData(base, 0, 0);
@@ -254,7 +254,7 @@ function renderFinalAlphaPreview(
     const uvEdgeDist = Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5)) * 2.0;
     const edgeFresnel = clamp01(uvEdgeDist);
 
-    const metalSoft = mask[i * 4] / 255;
+    const metalSoft = mask[i * 4]! / 255;
     const metalOpaque = metalSoft >= 0.5 ? 1 : 0;
     const glassMaskAlpha = 1 - metalOpaque;
 
@@ -265,9 +265,9 @@ function renderFinalAlphaPreview(
     const outAlpha = 1 + (glassOpacity - 1) * glassMaskAlpha;
 
     const idx = i * 4;
-    const baseR = tile[idx + 0] / 255;
-    const baseG = tile[idx + 1] / 255;
-    const baseB = tile[idx + 2] / 255;
+    const baseR = tile[idx + 0]! / 255;
+    const baseG = tile[idx + 1]! / 255;
+    const baseB = tile[idx + 2]! / 255;
 
     // Gentle piece tint in the glass region only.
     const glassTintStrength = 0.22 * (1 - metalOpaque);
@@ -809,7 +809,7 @@ export async function maybeInitTextureMaskLab(uiContainer: HTMLElement): Promise
             const distX = Math.min(uu, 1 - uu);
             const distEdge = Math.min(distX, distY);
             const idx = (y * w + x) * 4;
-            const metal = md[idx] / 255;
+            const metal = md[idx]! / 255;
             const glass = 1 - metal;
             glassTotal += glass;
             if (distEdge < c * 0.9) {

@@ -6,6 +6,7 @@
     "outDir": "./node_modules/.cache/tsc/workers",
     "tsBuildInfoFile": "./node_modules/.cache/tsc/workers.tsbuildinfo",
     "lib": ["ESNext", "DOM"],
+    "noUncheckedIndexedAccess": true,
     "types": []
   },
   "include": ["workers"]

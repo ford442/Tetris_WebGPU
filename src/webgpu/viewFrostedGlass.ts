@@ -15,7 +15,6 @@ export interface FrostedGlassResources {
   frostedGlassUniformBuffer: GPUBuffer;
   frostedGlassTexture: GPUTexture;
   frostedGlassTextureView: GPUTextureView;
-  frostedGlassBindGroup: GPUBindGroup;
 }
 
 /**
@@ -72,46 +71,50 @@ export async function initFrostedGlassBackboard(
     frostedGlassUniformBuffer,
     frostedGlassTexture,
     frostedGlassTextureView,
-    frostedGlassBindGroup: null as any, // Created during uniform update
   };
 }
 
-/**
- * Update frosted glass uniforms and bind group.
- */
-let _frostedGlassUniformData: Float32Array;
+/** The backboard's model matrix never changes: translate(0, 0, -1) * scale(12, 24, 1). */
+const FROSTED_GLASS_MODEL = (() => {
+  const m = Matrix.mat4.create();
+  Matrix.mat4.translate(m, m, [0, 0, -1.0]);
+  Matrix.mat4.scale(m, m, [12.0, 24.0, 1.0]);
+  return m as Float32Array;
+})();
+const DEFAULT_TINT = [0.5, 0.5, 0.5, 0.3];
+const frostedGlassUniformData = new Float32Array(40);
 
-export function updateFrostedGlassUniforms(
+/** Write this frame's frosted-glass uniforms (view-projection + tint). Allocation-free. */
+export function writeFrostedGlassUniforms(
+  device: GPUDevice,
+  uniformBuffer: GPUBuffer,
+  vpMatrix: Float32Array,
+  borderColor: number[] | undefined,
+): void {
+  const uniformData = frostedGlassUniformData;
+  uniformData.set(vpMatrix, 0);
+  uniformData.set(FROSTED_GLASS_MODEL, 16);
+  uniformData.set(borderColor || DEFAULT_TINT, 32);
+  uniformData[36] = 0.5; // frostAmount
+  uniformData[37] = 0.85; // opacity
+  device.queue.writeBuffer(uniformBuffer, 0, uniformData);
+}
+
+/** The backboard's bind group: built once per pipeline/sampler/texture, not per frame. */
+export function createFrostedGlassBindGroup(
   device: GPUDevice,
   pipeline: GPURenderPipeline,
   uniformBuffer: GPUBuffer,
   sampler: GPUSampler,
   textureView: GPUTextureView,
-  vpMatrix: Float32Array,
-  borderColor: number[]
 ): GPUBindGroup {
-  const modelMatrix = Matrix.mat4.create();
-  Matrix.mat4.identity(modelMatrix);
-  Matrix.mat4.translate(modelMatrix, modelMatrix, [0, 0, -1.0]);
-  Matrix.mat4.scale(modelMatrix, modelMatrix, [12.0, 24.0, 1.0]);
-
-  if (!_frostedGlassUniformData) _frostedGlassUniformData = new Float32Array(40);
-  const uniformData = _frostedGlassUniformData;
-  uniformData.set(vpMatrix, 0);
-  uniformData.set(modelMatrix as Float32Array, 16);
-  const tint = borderColor || [0.5, 0.5, 0.5, 0.3];
-  uniformData.set(tint, 32);
-  uniformData[36] = 0.5; // frostAmount
-  uniformData[37] = 0.85; // opacity
-
-  device.queue.writeBuffer(uniformBuffer, 0, uniformData);
-
   return device.createBindGroup({
+    label: 'frosted glass bind group',
     layout: pipeline.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: uniformBuffer } },
       { binding: 1, resource: sampler },
-      { binding: 2, resource: textureView }
-    ]
+      { binding: 2, resource: textureView },
+    ],
   });
 }

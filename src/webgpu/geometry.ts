@@ -3,6 +3,8 @@
  * Contains functions for generating geometry data used in rendering
  */
 
+type Axis = 'x' | 'y' | 'z';
+
 export const CubeData = () => {
   // --- CONFIGURATION ---
   const segments = 16;
@@ -76,7 +78,7 @@ export const CubeData = () => {
     uvs[uIndex++] = v;
   };
 
-  const buildFace = (uAxis: string, vAxis: string, wAxis: string, wVal: number, uDir: number, vDir: number) => {
+  const buildFace = (uAxis: Axis, vAxis: Axis, wAxis: Axis, wVal: number, uDir: number, vDir: number) => {
     for (let i = 0; i < segments; i++) {
       for (let j = 0; j < segments; j++) {
         // Grid coords (-1 to 1)
@@ -90,8 +92,10 @@ export const CubeData = () => {
         const qa = v0 * vDir;
         const qb = v1 * vDir;
 
-        const getP = (a: number, b: number) => {
-           return { [uAxis]: a, [vAxis]: b, [wAxis]: wVal };
+        const getP = (a: number, b: number): Record<Axis, number> => {
+           const point = { x: 0, y: 0, z: 0 };
+           point[uAxis] = a; point[vAxis] = b; point[wAxis] = wVal;
+           return point;
         }
 
         // Triangles

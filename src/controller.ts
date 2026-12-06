@@ -25,6 +25,7 @@ import { actionNameToMask, type ReplayActionName } from "./replay/actions.js";
 import { FrameStepper } from "./replay/frameStepper.js";
 import type { ReplayFile } from "./replay/format.js";
 import { HintOverlay } from "./bot/hint.js";
+import { toggleExtremeCamera } from "./dev/extremeCamera.js";
 
 // Logical actions
 
@@ -455,13 +456,10 @@ export default class Controller {
 
     if (!this.isPlaying || this.isPaused) return;
 
-    // Dev/QA: extreme camera for edge-case transparency verification.
-    // Toggle with 'M'. Persists via localStorage and is polled in viewRenderLoop.
-    if (code === 'KeyM') {
-      if (typeof localStorage !== 'undefined') {
-        const cur = localStorage.getItem('tetris_debug_extreme_camera') === '1';
-        localStorage.setItem('tetris_debug_extreme_camera', cur ? '0' : '1');
-      }
+    // Dev/QA: extreme camera for edge-case transparency verification. Plain 'M' only: Shift+M
+    // belongs to the material inspector (src/dev/materialDebugHotkey.ts).
+    if (code === 'KeyM' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      toggleExtremeCamera();
       return;
     }
 
