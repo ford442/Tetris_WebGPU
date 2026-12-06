@@ -16,6 +16,7 @@ import {
   updateHighScoreDisplay,
   updateModeHud,
 } from './hudBridge.js';
+import { startGamepadMenu } from '../a11y/gamepadMenu.js';
 
 export interface ControllerLoopHost {
   isPlaying: boolean;
@@ -52,6 +53,7 @@ export interface ControllerLoopHost {
   audioPieceType(): string;
   audioColumn(): number;
   finishReplayRecording(): void;
+  inputDisplay?: { hide(): void; clear(): void };
 }
 
 export function stopGameLoop(host: ControllerLoopHost): void {
@@ -127,6 +129,8 @@ function present(host: ControllerLoopHost, dtMs: number): boolean {
     host.presentationFailures = 0;
     reportFrameError(err);
     host.isPlaying = false;
+    host.inputDisplay?.clear();
+    host.inputDisplay?.hide();
     host.onPresentationFatal(err);
     return false;
   }
@@ -137,6 +141,9 @@ function endRun(host: ControllerLoopHost): false {
   host.finishReplayRecording();
   host.soundManager.playGameOver();
   host.isPlaying = false;
+  host.inputDisplay?.clear();
+  host.inputDisplay?.hide();
+  startGamepadMenu();
   const endState = host.game.getState();
   announceGameOver(endState.score, endState.isVictory);
   host.view.renderEndScreen(endState);
@@ -216,7 +223,7 @@ function runLiveTick(host: ControllerLoopHost, time: number, reducedMotion: bool
 
   host.processBufferedAction(time);
   host.handleInput(SIM_TICK_MS);
-  if (host.game.isRunEnded) return false;
+  if (!host.isPlaying || host.isPaused || host.game.isRunEnded) return false;
 
   const pieceType = host.audioPieceType();
   const pieceCol = host.audioColumn();
@@ -263,6 +270,7 @@ export function runControllerFrame(
     ticks++;
     if (!runLiveTick(host, time, reducedMotion)) break;
   }
+  if (!host.isPlaying || host.isPaused) return false;
   if (ticks >= MAX_CATCHUP_TICKS && host.simAccumMs >= SIM_TICK_MS) host.simAccumMs = 0;
 
   if (host.game.isRunEnded) return endRun(host);

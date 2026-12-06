@@ -12,9 +12,10 @@ import type { IView } from '../view/IView.js';
 import type SoundManager from '../sound.js';
 import type { ReplayActionName } from '../replay/actions.js';
 import { emitSoftDropBurst } from './softDropFx.js';
+import type { InputAction } from '../input/inputSource.js';
 
 /** Logical actions a physical key can map to. */
-export type Action = 'left' | 'right' | 'down' | 'rotateCW' | 'rotateCCW' | 'hardDrop' | 'hold';
+export type Action = InputAction;
 
 /** The slice of Controller that keyboard handling reads and writes. */
 export interface ControllerInputHost {
@@ -141,13 +142,13 @@ export function releaseKey(host: ControllerInputHost, code: string): void {
     if (host.keys[code]) {
         host.keys[code] = false;
         const action = host.keyMap[code];
-        if (action === 'left' && host.lastDirection === 'left') {
+        if (action === 'left' && host.lastDirection === 'left' && !host.isActionPressed('left')) {
           if (host.isActionPressed('right')) {
             host.lastDirection = 'right';
           } else {
             host.lastDirection = null;
           }
-        } else if (action === 'right' && host.lastDirection === 'right') {
+        } else if (action === 'right' && host.lastDirection === 'right' && !host.isActionPressed('right')) {
           if (host.isActionPressed('left')) {
             host.lastDirection = 'left';
           } else {

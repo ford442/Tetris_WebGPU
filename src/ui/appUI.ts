@@ -1,3 +1,5 @@
+import { initControlsReference } from './controlsReference.js';
+
 export function createAppUI(container: HTMLElement): AppUIRefs {
 // Create UI
   container.innerHTML = `
@@ -140,6 +142,22 @@ export function createAppUI(container: HTMLElement): AppUIRefs {
         <button id="resume-button" class="pause-btn pause-btn-primary">RESUME</button>
         <button id="restart-button" class="pause-btn">RESTART</button>
       </div>
+
+      <div class="settings-group">
+        <label class="settings-label" for="pause-mode-select">Game mode</label>
+        <select id="pause-mode-select" class="settings-select">
+          <option value="marathon">Marathon</option>
+          <option value="sprint">Sprint 40L</option>
+          <option value="ultra">Ultra 2:00</option>
+          <option value="cheese">Cheese Race</option>
+          <option value="zen">Zen Practice</option>
+          <option value="versus">Local 2P</option>
+          <option value="versus-cpu">vs CPU</option>
+          <option value="online-versus">Online 2P</option>
+        </select>
+        <button id="pause-mode-start" type="button" class="pause-btn">START SELECTED MODE</button>
+        <p class="settings-hint">Starting a mode ends the current game.</p>
+      </div>
       
       <div class="pause-volume-section">
         <h3>AUDIO</h3>
@@ -250,17 +268,8 @@ export function createAppUI(container: HTMLElement): AppUIRefs {
       <!-- Controls Reference -->
       <div class="pause-controls">
         <h3>CONTROLS</h3>
-        <div class="controls-grid">
-          <div class="control-item"><span class="key">←→</span> Move</div>
-          <div class="control-item"><span class="key">↑</span> Rotate</div>
-          <div class="control-item"><span class="key">↓</span> Soft Drop</div>
-          <div class="control-item"><span class="key">SPACE</span> Hard Drop</div>
-          <div class="control-item"><span class="key">C</span> Hold Piece</div>
-          <div class="control-item"><span class="key">ESC</span> Pause</div>
-          <div class="control-item"><span class="key">H</span> Hint: CPU's best placement (off → 1 → 3; run no longer ranks)</div>
-          <div class="control-item versus-controls-hint"><span class="key">P1</span> Arrows + Space/C/X/Z</div>
-          <div class="control-item versus-controls-hint"><span class="key">P2</span> WASD + Q/E/Tab</div>
-        </div>
+        <div id="controls-reference"></div>
+        <p>Pause: Esc or Enter. Hint: H (single player; using hints makes the run unranked).</p>
       </div>
       
       <p class="pause-hint">Press <kbd>Esc</kbd> or <kbd>Enter</kbd> to resume · <kbd>S</kbd> resume · <kbd>R</kbd> restart</p>
@@ -271,6 +280,11 @@ export function createAppUI(container: HTMLElement): AppUIRefs {
   <div id="info1"></div>
   <div id="info2"></div>
 `;
+
+  initControlsReference(
+    requireElement(container, '#pause-menu', HTMLDivElement),
+    requireElement(container, '#controls-reference', HTMLDivElement),
+  );
 
   return {
     nextCanvas: requireElement(container, '#next-piece-canvas', HTMLCanvasElement),

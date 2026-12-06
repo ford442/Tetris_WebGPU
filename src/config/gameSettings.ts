@@ -13,15 +13,17 @@ import { GHOST_CONFIG, NEXT_QUEUE_CONFIG } from './gameConfig.js';
 import type { ColorPaletteId } from '../a11y/colorPalettes.js';
 import { parseColorPaletteId } from '../a11y/colorPalettes.js';
 import type { ReducedMotionPref } from '../a11y/accessibility.js';
+import { createDefaultInputSettings, parseInputSettings, type InputSettings } from '../settings/inputSettings.js';
 
 export type { QualityPreset } from './renderConfig.js';
+export * from '../settings/inputSettings.js';
 
 export type GpuPowerPreference = 'auto' | 'high-performance' | 'low-power';
 
 export type SettingsQuality = QualityPreset | 'custom';
 
 export interface GameSettings {
-  version: 1;
+  version: 2;
   quality: SettingsQuality;
   renderScale: number;
   bloom: boolean;
@@ -58,6 +60,8 @@ export interface GameSettings {
   lockQuality: boolean;
   /** Show GPU/frame perf overlay (also enabled via <code>?perf=1</code>). */
   showPerfOverlay: boolean;
+  /** Per-player keyboard and timing preferences. */
+  input: InputSettings;
 }
 
 export const SETTINGS_STORAGE_KEY = 'tetris_settings';
@@ -87,7 +91,7 @@ export function inferQualityFromToggles(settings: Pick<GameSettings,
       ...createDefaultSettings(),
       ...settings,
       quality: preset,
-      version: 1,
+      version: 2,
       reactiveVideo: false,
       glitch: false,
       gpuPower: 'auto',
@@ -115,7 +119,7 @@ export function settingsFromPreset(
 ): GameSettings {
   const p: QualityPresetValues = QUALITY_PRESET_VALUES[preset];
   return {
-    version: 1,
+    version: 2,
     quality: preset,
     renderScale: p.renderScale,
     bloom: p.bloom,
@@ -138,6 +142,7 @@ export function settingsFromPreset(
     adaptiveQuality: true,
     lockQuality: false,
     showPerfOverlay: false,
+    input: createDefaultInputSettings(),
   };
 }
 
@@ -174,7 +179,7 @@ function parseReducedMotion(value: unknown, fallback: ReducedMotionPref): Reduce
 
 /** Parse raw JSON from localStorage into validated GameSettings. */
 export function parseGameSettings(raw: unknown, fallback: GameSettings = createDefaultSettings()): GameSettings {
-  if (!raw || typeof raw !== 'object') return { ...fallback };
+  if (!raw || typeof raw !== 'object') return { ...fallback, input: parseInputSettings(fallback.input) };
 
   const o = raw as Record<string, unknown>;
   const quality = parseQuality(o.quality);
@@ -188,7 +193,7 @@ export function parseGameSettings(raw: unknown, fallback: GameSettings = createD
     : { ...fallback };
 
   const settings: GameSettings = {
-    version: 1,
+    version: 2,
     quality,
     renderScale: parseNumber(o.renderScale, base.renderScale),
     bloom: parseBool(o.bloom, base.bloom),
@@ -216,6 +221,7 @@ export function parseGameSettings(raw: unknown, fallback: GameSettings = createD
     adaptiveQuality: parseBool(o.adaptiveQuality, fallback.adaptiveQuality),
     lockQuality: parseBool(o.lockQuality, fallback.lockQuality),
     showPerfOverlay: parseBool(o.showPerfOverlay, fallback.showPerfOverlay),
+    input: o.input === undefined ? parseInputSettings(fallback.input) : parseInputSettings(o.input),
   };
 
   if (settings.quality === 'custom') {
@@ -237,12 +243,11 @@ export function loadGameSettings(): GameSettings {
     /* fall through to migration / defaults */
   }
 
-  // Migrate legacy reactive-video flag
-  const legacyVideo = localStorage.getItem('tetris_use_reactive_video');
   const defaults = createDefaultSettings();
-  if (legacyVideo !== null) {
-    defaults.reactiveVideo = legacyVideo !== 'false';
-  }
+  try {
+    const legacyVideo = localStorage.getItem('tetris_use_reactive_video');
+    if (legacyVideo !== null) defaults.reactiveVideo = legacyVideo !== 'false';
+  } catch { /* storage unavailable */ }
 
   return defaults;
 }
@@ -263,13 +268,8 @@ export function applyQualityPreset(
   current: GameSettings,
   preset: QualityPreset,
 ): GameSettings {
-  const next = settingsFromPreset(preset, {
-    reactiveVideo: current.reactiveVideo,
-    glitch: current.glitch,
-    gpuPower: current.gpuPower,
-    hdrOutput: current.hdrOutput,
-  });
-  return next;
+  const p = QUALITY_PRESET_VALUES[preset];
+  return { ...current, ...p, quality: preset };
 }
 
 /** WebGPU adapter request option (omit for auto). */

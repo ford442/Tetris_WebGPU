@@ -7,6 +7,8 @@ export interface RunStatsSnapshot {
   moves: number;
   rotations: number;
   hardDrops: number;
+  inputs: number;
+  keysPerPiece: number;
   finesseFaults: number;
   peakCombo: number;
   peakB2BChain: number;
@@ -20,6 +22,7 @@ export class RunStats {
   moves = 0;
   rotations = 0;
   hardDrops = 0;
+  inputs = 0;
   finesseFaults = 0;
   peakCombo = 0;
   peakB2BChain = 0;
@@ -31,6 +34,7 @@ export class RunStats {
     this.moves = 0;
     this.rotations = 0;
     this.hardDrops = 0;
+    this.inputs = 0;
     this.finesseFaults = 0;
     this.peakCombo = 0;
     this.peakB2BChain = 0;
@@ -52,6 +56,10 @@ export class RunStats {
 
   recordHardDrop(): void {
     this.hardDrops++;
+  }
+
+  recordInput(): void {
+    this.inputs++;
   }
 
   /** Inputs that did not change board state (failed move/rotate). */
@@ -83,6 +91,8 @@ export class RunStats {
       moves: this.moves,
       rotations: this.rotations,
       hardDrops: this.hardDrops,
+      inputs: this.inputs,
+      keysPerPiece: this.piecesPlaced ? this.inputs / this.piecesPlaced : 0,
       finesseFaults: this.finesseFaults,
       peakCombo: this.peakCombo,
       peakB2BChain: this.peakB2BChain,
