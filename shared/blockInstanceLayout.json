@@ -1,0 +1,9 @@
+{
+  "$comment": "Per-instance vertex record of the instanced block draw. The TS renderer reads every attribute (src/webgpu/blockInstances.ts, shaders/wgsl/block/vertex.wgsl); the C++ renderer's BlockInstance (cpp/src/instance_builder.h) is the {position, color} prefix at the same offsets, stride 28. tests/block-instances.test.ts pins both. Instance data rides a stepMode:'instance' vertex buffer, not a storage buffer: compatibility-mode adapters allow no vertex-stage storage buffers.",
+  "stride": 36,
+  "attributes": [
+    { "name": "position", "format": "float32x3", "offset": 0, "shaderLocation": 3 },
+    { "name": "color", "format": "float32x4", "offset": 12, "shaderLocation": 4 },
+    { "name": "scale", "format": "float32x2", "offset": 28, "shaderLocation": 5 }
+  ]
+}

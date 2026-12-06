@@ -48,9 +48,7 @@ import {
   initFrostedGlassBackboard as initFrostedGlassImpl,
   updateFrostedGlassUniforms as updateFrostedGlassUniformsImpl,
 } from './webgpu/viewFrostedGlass.js';
-import {
-  BlockRenderer,
-} from './webgpu/renderers/blockRenderer.js';
+import type { BoardPass } from './webgpu/passes/boardPass.js';
 import { BackgroundRenderer } from './webgpu/renderers/backgroundRenderer.js';
 import { PostProcessor } from './webgpu/renderers/postProcessor.js';
 import {
@@ -143,23 +141,12 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   _previousActivePiece: Piece | null = null;
   state: GameState = createEmptyGameState();
   device!: GPUDevice;
-  numberOfVertices!: number;
-  vertexBuffer!: GPUBuffer;
-  normalBuffer!: GPUBuffer;
-  uvBuffer!: GPUBuffer;
-  pipeline!: GPURenderPipeline;
   fragmentUniformBuffer!: GPUBuffer;
-  MODELMATRIX: Matrix.mat4;
-  NORMALMATRIX: Matrix.mat4;
   VIEWMATRIX: Matrix.mat4;
   PROJMATRIX: Matrix.mat4;
   vpMatrix: Matrix.mat4;
-  vertexUniformBuffer!: GPUBuffer;
-  vertexUniformBuffer_border!: GPUBuffer;
-  uniformBindGroup_ARRAY: GPUBindGroup[] = [];
-  uniformBindGroup_CACHE: GPUBindGroup[] = [];
-  uniformBindGroup_ARRAY_border: GPUBindGroup[] = [];
-  blockRenderer!: BlockRenderer;
+  /** Instanced block draw (border + boards); created per device by initGpuResources. */
+  boardPass?: BoardPass;
 
   useGlitch: boolean = false;
   useParticles: boolean = true;
@@ -285,7 +272,6 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   _f32_1 = new Float32Array(1);
   _f32_2 = new Float32Array(2);
   _f32_3 = new Float32Array(3);
-  _f32_4 = new Float32Array(4);
   _f32_8 = new Float32Array(8);
   _f32_12 = new Float32Array(12);
   _camEye = new Float32Array(3);
@@ -414,7 +400,6 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     // NEW: Initialize chaos mode
     this.chaosMode = new ChaosModeController();
     this.backgroundRenderer = new BackgroundRenderer(this);
-    this.blockRenderer = new BlockRenderer(this);
     this.postProcessor = new PostProcessor(this);
 
     this.canvasWebGPU = document.createElement("canvas");
@@ -447,8 +432,6 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     this.panelHeight = this.height;
 
     this.state = createEmptyGameState();
-    this.MODELMATRIX = Matrix.mat4.create();
-    this.NORMALMATRIX = Matrix.mat4.create();
     this.VIEWMATRIX = Matrix.mat4.create();
     this.PROJMATRIX = Matrix.mat4.create();
     this.vpMatrix = Matrix.mat4.create();
@@ -514,7 +497,7 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
     }
 
     if (this.device) {
-        void this.renderPlayfield_Border_WebGPU();
+        this.boardPass?.setBorder(this.currentTheme);
         const bgColors = this.currentTheme.backgroundColors;
         this.backgroundRenderer.setThemeColors(bgColors as [number, number, number][]);
     }
@@ -780,18 +763,6 @@ export default class View implements IView, ViewEventHost, WebGPUViewHost {
   /** @deprecated Use dispatchLineClearAndDissolve */
   dispatchDissolveCompute(commandEncoder: GPUCommandEncoder, dt: number) {
     this.dispatchLineClearAndDissolve(commandEncoder, dt);
-  }
-
-  // Pre-allocated buffer for batched uniform updates (max 200 blocks * 64 floats per block)
-  _uniformBatchBuffer = new Float32Array(200 * 64);
-
-  // Playfield rendering (delegated to viewPlayfield.ts)
-  async renderPlayfield_WebGPU(state: GameState) {
-    this.blockRenderer.updateUniforms(state);
-  }
-
-  async renderPlayfield_Border_WebGPU() {
-    this.blockRenderer.refreshBorder();
   }
 
   CheckWebGPU() {

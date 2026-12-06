@@ -316,7 +316,6 @@ export default class EmscriptenView implements IView, ViewEventHost {
     this.dualState = { state1, ghostY1, offset1, state2, ghostY2, offset2 };
   }
 
-  renderPlayfield_WebGPU(_state: GameState): void {}
 
   renderEndScreen(state: GameState): void {
     handleRenderEndScreen(this, state);

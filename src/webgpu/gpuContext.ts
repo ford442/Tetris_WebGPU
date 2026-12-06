@@ -183,7 +183,7 @@ export const REQUIRED_GPU_LIMITS: Record<string, number> = {
   maxStorageBuffersPerShaderStage: 4,
   maxComputeWorkgroupSizeX: 64,
   maxComputeInvocationsPerWorkgroup: 64,
-  maxBindGroups: 1,
+  maxBindGroups: 2,
 };
 
 /** The floor plus whatever this screen needs raised. */

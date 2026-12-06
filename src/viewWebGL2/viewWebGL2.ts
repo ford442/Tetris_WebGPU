@@ -252,7 +252,6 @@ export default class ViewWebGL2 implements IView, ViewEventHost {
   }
 
   /** No-op for WebGL2 — playfield instances are built during render(). */
-  renderPlayfield_WebGPU(_state: GameState): void {}
 
   renderEndScreen(state: GameState): void {
     handleRenderEndScreen(this, state);

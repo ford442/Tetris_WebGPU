@@ -128,7 +128,7 @@ export function updateFrameUniforms(view: WebGPUViewHost, dt: number, time: numb
   frag.particleIntensity[0] = fx.particleHitTimer || 0.0;
   frag.movementFlash[0] = fx.movementFlashTimer;
   frag.lineClearFlash[0] = fx.lineClearFlashTimer;
-  // Magnetic UV wobble near the active piece (viewPlayfield stashes the centre + strength)
+  // Magnetic UV wobble near the active piece (blockInstances.ts stashes the centre + strength)
   frag.magnetWorldX[0] = fx.magnetWorldX || 0;
   frag.magnetWorldY[0] = fx.magnetWorldY || 0;
   frag.magnetStrength[0] = fx.magnetStrength || 0;

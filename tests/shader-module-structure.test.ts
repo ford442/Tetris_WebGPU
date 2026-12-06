@@ -9,7 +9,8 @@ import {
   BLOCK_PIPELINE_BINDINGS,
   BLOCK_FRAGMENT_FIELDS,
   createBlockFragmentUniforms,
-  createBlockBindGroupEntries,
+  createBlockFrameBindGroupEntries,
+  createBlockMaterialBindGroupEntries,
   assertBlockShaderBindings,
 } from '../src/webgpu/shaders/index.js';
 import { VideoBackgroundShader, VideoBackgroundShaders, ParticleShaders } from '../src/webgpu/shaders/index.js';
@@ -35,7 +36,7 @@ describe('shader module facade exports', () => {
 });
 
 describe('authoritative block shader structure', () => {
-  it('declares all required group-0 bindings in fragment shader', () => {
+  it('declares all required frame/material bindings in the block shader', () => {
     const { vertex, fragment } = createBlockShaders();
     assertBlockShaderBindings(vertex, fragment);
     expect(vertex).toContain('@binding(0) @group(0) var<uniform> vUniforms');
@@ -58,25 +59,28 @@ describe('authoritative block shader structure', () => {
     expect(BLOCK_FRAGMENT_FIELDS.length).toBeGreaterThan(20);
   });
 
-  it('createBlockBindGroupEntries supplies every active pipeline binding', () => {
+  it('the frame + material entry builders together supply every active pipeline binding', () => {
     const dummyTex = { createView: () => ({}) } as unknown as GPUTexture;
-    const entries = createBlockBindGroupEntries({
+    const frame = createBlockFrameBindGroupEntries({
       vertexUniformBuffer: {} as GPUBuffer,
       fragmentUniformBuffer: { size: 224 } as GPUBuffer,
+      dissolveBuffer: {} as GPUBuffer,
+      fresnelParamsUniform: {} as GPUBuffer,
+      backdropTextureView: {} as GPUTextureView,
+      backdropSampler: {} as GPUSampler,
+    });
+    const material = createBlockMaterialBindGroupEntries({
       blockTexture: dummyTex,
       blockSamplerColor: {} as GPUSampler,
       blockSamplerMask: {} as GPUSampler,
-      dissolveBuffer: {} as GPUBuffer,
-      fresnelParamsUniform: {} as GPUBuffer,
       iblSpecularTexture: dummyTex,
       iblBrdfLutTexture: dummyTex,
       iblSampler: {} as GPUSampler,
       blockMaterialMapTexture: dummyTex,
       materialParamsBuffer: {} as GPUBuffer,
-      backdropTextureView: {} as GPUTextureView,
-      backdropSampler: {} as GPUSampler,
     });
-    expect(entries.map((e) => e.binding)).toEqual(BLOCK_PIPELINE_BINDINGS);
+    const bindings = [...frame, ...material].map((e) => e.binding).sort((a, b) => a - b);
+    expect(bindings).toEqual([...BLOCK_PIPELINE_BINDINGS].sort((a, b) => a - b));
     expect(BLOCK_PIPELINE_BINDINGS).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
   });
 

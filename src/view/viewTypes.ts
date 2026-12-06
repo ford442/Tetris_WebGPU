@@ -15,6 +15,7 @@ import type { IView } from './IView.js';
 import type * as Matrix from 'gl-matrix';
 import type { GameSettings } from '../config/gameSettings.js';
 import type { GpuPassTimers } from '../webgpu/gpuPassTimers.js';
+import type { BoardPass } from '../webgpu/passes/boardPass.js';
 import type { AdaptiveQualityControllerState } from '../webgpu/adaptiveQuality.js';
 import type { ResolutionGovernorState } from '../webgpu/renderResolution.js';
 import type { PerfOverlay, PerfOverlayAdapterInfo } from '../webgpu/perfOverlay.js';
@@ -85,7 +86,6 @@ export interface ViewEventHost extends IView {
    * behavior everywhere the chores are consulted.
    */
   gpuChores?: GpuChoreRunner;
-  renderPlayfield_WebGPU(state: GameState): void | Promise<void>;
 }
 
 /** WebGPU particle upload surface used by the render loop. */
@@ -151,10 +151,8 @@ export interface WebGPUViewHost extends ViewEventHost {
   sceneUniforms: SceneUniforms;
   backgroundUniforms: BackgroundUniforms;
   computeUniforms: ParticleComputeUniforms;
-  vertexUniformBuffer_border?: GPUBuffer;
   _postProcessParams: PostProcessUniformData;
   _offscreenTextureView: GPUTextureView;
-  _uniformBatchBuffer: Float32Array;
   useEnhancedPostProcess: boolean;
   bloomEnabled: boolean;
   useMultiPassBloom: boolean;
@@ -180,11 +178,8 @@ export interface WebGPUViewHost extends ViewEventHost {
   _mainPassDescriptor: GPURenderPassDescriptor;
   _ppPassDescriptor: GPURenderPassDescriptor;
   _depthTextureView: GPUTextureView;
-  blockRenderer: {
-    updateUniforms(state: GameState | null, visualX?: number, visualY?: number, worldOffsetX?: number): void;
-    refreshBorder(worldOffsetX?: number): void;
-    draw(encoder: GPURenderPassEncoder): void;
-  };
+  /** Instanced block draw; absent until initGpuResources has run on this device. */
+  boardPass?: BoardPass;
   backgroundRenderer: {
     draw(
       encoder: GPURenderPassEncoder,
@@ -205,7 +200,6 @@ export interface WebGPUViewHost extends ViewEventHost {
   gridBindGroup: GPUBindGroup;
   particlePipeline: GPURenderPipeline;
   particleRenderBindGroup: GPUBindGroup;
-  numberOfVertices: number;
   useFrostedGlass: boolean;
   frostedGlassPipeline?: GPURenderPipeline;
   frostedGlassVertexBuffer?: GPUBuffer;

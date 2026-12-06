@@ -119,7 +119,7 @@ describe('buildWebgpuProbe', () => {
   });
 
   it('reports enabled features, requested/adapter/granted limits and the presentation', async () => {
-    const device = { label: '', limits: { maxTextureDimension2D: 8192, maxBindGroups: 1, maxStorageBuffersPerShaderStage: 4 } } as unknown as GPUDevice;
+    const device = { label: '', limits: { maxTextureDimension2D: 8192, maxBindGroups: 2, maxStorageBuffersPerShaderStage: 4 } } as unknown as GPUDevice;
     const adapter = {
       features: new Set<string>(['timestamp-query', 'shader-f16']),
       limits: { maxTextureDimension2D: 16384, maxBindGroups: 4, maxStorageBuffersPerShaderStage: 10 },
@@ -137,9 +137,9 @@ describe('buildWebgpuProbe', () => {
     const probe = buildWebgpuProbe('ts', true);
     // shader-f16 is advertised by the adapter but not used, so it is not enabled.
     expect(probe.features).toEqual(['timestamp-query']);
-    expect(probe.limits?.requested).toMatchObject({ maxStorageBuffersPerShaderStage: 4, maxBindGroups: 1 });
+    expect(probe.limits?.requested).toMatchObject({ maxStorageBuffersPerShaderStage: 4, maxBindGroups: 2 });
     expect(probe.limits?.adapter).toMatchObject({ maxTextureDimension2D: 16384, maxBindGroups: 4 });
-    expect(probe.limits?.granted).toMatchObject({ maxTextureDimension2D: 8192, maxBindGroups: 1 });
+    expect(probe.limits?.granted).toMatchObject({ maxTextureDimension2D: 8192, maxBindGroups: 2 });
     expect(probe.presentation).toMatchObject({
       format: 'bgra8unorm',
       colorSpace: 'srgb',

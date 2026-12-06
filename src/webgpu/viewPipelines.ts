@@ -16,7 +16,8 @@ import {
   VideoBackgroundShaders,
 } from './shaders.js';
 import { ParticleComputeShader, LineClearComputeShader, LINE_CLEAR_RESULTS_BYTE_SIZE } from './compute.js';
-import { CubeData, FullScreenQuadData, GridData } from './geometry.js';
+import { FullScreenQuadData, GridData } from './geometry.js';
+import { BoardPass } from './passes/boardPass.js';
 import { BOARD_WORLD_CENTER_X, BOARD_WORLD_CENTER_Y } from './renderMetrics.js';
 import {
   resolveBlockTextureUrl,
@@ -41,7 +42,7 @@ import {
   createParticleComputeUniforms,
   createSceneUniforms,
 } from './sceneUniforms.js';
-import { textureLogger, shaderLogger, isDebugEnabled } from '../utils/logger.js';
+import { textureLogger, isDebugEnabled } from '../utils/logger.js';
 import { DebugTextureShaders } from './debug_shaders.js';
 import { BloomSystem } from './bloomSystem.js';
 import { createComputePipelineChecked, createRenderPipelineChecked } from './pipelineChecked.js';
@@ -52,7 +53,6 @@ import {
   baselineBloomThreshold,
   exposeChoreDebugHandle,
 } from './gpuChores/index.js';
-import { createBlockBindGroupEntries } from './shaders/block/bindings.js';
 import { writeMaterialParams, type MaterialViewLike } from './viewMaterials.js';
 import { BackdropCapture } from './backdropCapture.js';
 import { shouldEnableBackdropRefraction } from './glassRefraction.js';
@@ -254,14 +254,13 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
     quality,
     adaptiveDisableIbl: adaptiveDisablesIbl(view.adaptiveState?.stepIndex ?? 0),
   });
-  // Backdrop capture must exist before any block bind group is built (including the
-  // border, built inside renderPlayfield_Border_WebGPU below): those bind groups are
-  // created once and hold @binding(11)/@binding(12) for the lifetime of the device.
+  // Backdrop capture must exist before the block frame bind group is built (BoardPass, below):
+  // it is created once and holds @binding(11)/@binding(12) for the lifetime of the device.
   view.backdropCapture?.destroy?.();
   view.backdropCapture = await BackdropCapture.create(device);
 
-  // @binding(13)/@binding(14) are held for the lifetime of every block bind group,
-  // so both must exist before the first one is built (including the border's).
+  // @binding(13)/@binding(14) are held for the lifetime of the block material bind group,
+  // so both must exist before it is built.
   if (!view.blockMaterialMapTexture) {
     view.blockMaterialMapTexture = createFlatMaterialMapTexture(device, getAuthoredBlockMaterial());
     view.authoredMaterialMapLoaded = false;
@@ -306,34 +305,6 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
     vertexCode = dbg.vertex;
     textureLogger.info('Debug mode: using texture mask visualization', { mode });
   }
-
-  const cubeData = CubeData();
-  view.numberOfVertices = cubeData.positions.length / 3;
-  view.vertexBuffer = view.CreateGPUBuffer(device, cubeData.positions);
-  view.normalBuffer = view.CreateGPUBuffer(device, cubeData.normals);
-  view.uvBuffer = view.CreateGPUBuffer(device, cubeData.uvs);
-
-  const vertexModule = device.createShaderModule({ code: vertexCode });
-  const fragmentModule = device.createShaderModule({ code: fragmentCode });
-
-  void vertexModule.getCompilationInfo().then(info => { if (info.messages.length > 0) shaderLogger.warn('Vertex:', info.messages); });
-  void fragmentModule.getCompilationInfo().then(info => { if (info.messages.length > 0) shaderLogger.warn('Fragment:', info.messages); });
-
-  view.pipeline = await createRenderPipelineChecked(device, {
-    label: 'main pipeline', layout: 'auto',
-    vertex: { module: vertexModule, entryPoint: 'main', buffers: [
-      { arrayStride: 12, attributes: [{ shaderLocation: 0, format: 'float32x3', offset: 0 }] },
-      { arrayStride: 12, attributes: [{ shaderLocation: 1, format: 'float32x3', offset: 0 }] },
-      { arrayStride: 8, attributes: [{ shaderLocation: 2, format: 'float32x2', offset: 0 }] },
-    ]},
-    fragment: { module: fragmentModule, entryPoint: 'main', targets: [{ format: sceneFormat, blend: {
-      // Canvas uses alphaMode='premultiplied', so blocks must output premultiplied RGB.
-      color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-      alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-    }}]},
-    primitive: { topology: 'triangle-list' },
-    depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
-  });
 
   const backgroundShader = BackgroundShaders();
   const bgData = FullScreenQuadData();
@@ -524,7 +495,7 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
   view.fragmentUniforms.views.lightPosition.set([-5.0, 0.0, 0.0]);
   view.fragmentUniforms.views.eyePosition.set(eyePosition);
 
-  // Create material uniform buffer for PBR (binding 4) - MUST be before renderPlayfield_Border_WebGPU.
+  // Legacy material uniform buffer (premium material helpers write it).
   view.materialUniformBuffer = device.createBuffer({
     size: 16, // metallic, roughness, transmission, padding
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -576,39 +547,33 @@ export async function initGpuResources(view: any, presentationFormat: GPUTexture
   });
   view.gpuLineClearReady = true;
 
-  view.renderPlayfield_Border_WebGPU();
-
-  view.vertexUniformBuffer = device.createBuffer({
-    size: view.state.playfield.length * 10 * 256,
-    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  // The instanced block pass owns its pipeline (explicit frame/material layouts), cube geometry,
+  // instance buffers and both bind groups; every one of them is built once per device.
+  view.boardPass?.destroy();
+  view.boardPass = await BoardPass.create(device, {
+    sceneFormat,
+    vertexCode,
+    fragmentCode,
+    frame: {
+      fragmentUniformBuffer: view.fragmentUniformBuffer,
+      dissolveBuffer: view.dissolveBuffer,
+      fresnelParamsUniform: view.fresnelParamsUniform,
+      backdropTextureView: view.backdropCapture.textureView,
+      backdropSampler: view.backdropCapture.sampler,
+    },
+    material: {
+      blockTexture: view.blockTexture,
+      blockColorTexture: view.blockAlbedoKtx2Texture,
+      blockSamplerColor: view.blockSamplerColor,
+      blockSamplerMask: view.blockSamplerMask,
+      iblSpecularTexture: view.iblSpecularTexture,
+      iblBrdfLutTexture: view.iblBrdfLutTexture,
+      iblSampler: view.iblSampler,
+      blockMaterialMapTexture: view.blockMaterialMapTexture,
+      materialParamsBuffer: view.materialParamsBuffer,
+    },
   });
-
-  const maxBlocks = 200;
-  view.uniformBindGroup_CACHE = [];
-  for (let i = 0; i < maxBlocks; i++) {
-    const bindGroup = device.createBindGroup({
-      label: `block_bindgroup_${i}`, layout: view.pipeline.getBindGroupLayout(0),
-      entries: createBlockBindGroupEntries({
-        vertexUniformBuffer: view.vertexUniformBuffer,
-        vertexUniformOffset: i * 256,
-        fragmentUniformBuffer: view.fragmentUniformBuffer,
-        blockTexture: view.blockTexture,
-        blockColorTexture: view.blockAlbedoKtx2Texture,
-        blockSamplerColor: view.blockSamplerColor,
-        blockSamplerMask: view.blockSamplerMask,
-        dissolveBuffer: view.dissolveBuffer,
-        fresnelParamsUniform: view.fresnelParamsUniform,
-        iblSpecularTexture: view.iblSpecularTexture,
-        iblBrdfLutTexture: view.iblBrdfLutTexture,
-        iblSampler: view.iblSampler,
-        backdropTextureView: view.backdropCapture.textureView,
-        backdropSampler: view.backdropCapture.sampler,
-        blockMaterialMapTexture: view.blockMaterialMapTexture,
-        materialParamsBuffer: view.materialParamsBuffer,
-      }),
-    });
-    view.uniformBindGroup_CACHE.push(bindGroup);
-  }
+  view.boardPass.setBorder(view.currentTheme);
 
   // Write the authored material contract once here. updateMaterialUniforms() also
   // pushes it, but that only runs on setTheme — without this, a session that never

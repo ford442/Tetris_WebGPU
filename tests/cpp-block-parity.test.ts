@@ -73,7 +73,7 @@ describe('shared authored-material WGSL', () => {
   it('binds the packed material map at the same index in both renderers', () => {
     const cppFragment = read('cpp/src/shaders/block/authoredBlock.wgsl');
     const tsBindings = read('src/webgpu/shaders/block/bindings.wgsl.ts');
-    expect(tsBindings).toContain('@binding(13) @group(0) var blockMaterialMap');
+    expect(tsBindings).toContain('@binding(13) @group(1) var blockMaterialMap');
     expect(cppFragment).toContain('@binding(13) @group(0) var blockMaterialMap');
     expect(read('cpp/src/block_bindings.h')).toContain('kBlockBindingMaterialMap = 13');
   });

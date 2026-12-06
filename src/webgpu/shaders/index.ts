@@ -8,7 +8,9 @@ export { EnhancedPostProcessShaders } from './enhancedPostProcess.js';
 export { MaterialAwarePostProcessShaders } from './materialAwarePostProcess.js';
 export { createBlockShaders, PBRBlockShaders } from './block/blockShader.js';
 export {
-  createBlockBindGroupEntries,
+  createBlockFrameBindGroupEntries,
+  createBlockMaterialBindGroupEntries,
+  createBlockPipelineLayouts,
   BLOCK_PIPELINE_BINDINGS,
   BLOCK_FRAGMENT_FIELDS,
   createBlockFragmentUniforms,

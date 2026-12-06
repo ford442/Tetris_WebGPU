@@ -10,7 +10,6 @@ import { postProcessUniforms } from './postProcessUniforms.js';
 import { lineClearAnimator } from '../effects/lineClearAnimation.js';
 import { BOARD_WORLD_CENTER_Y } from './renderMetrics.js';
 import { SPLIT_BOARD_OFFSETS } from '../versus/splitScreen.js';
-import { updateBorderAudioGlow } from './viewPlayfield.js';
 import type { WebGPUViewHost } from '../view/viewTypes.js';
 import type { FrameUniforms } from './viewUniforms.js';
 import type { Piece } from '../game/pieces.js';
@@ -91,6 +90,10 @@ export function executeRenderLoop(view: WebGPUViewHost, dt: number) {
   // Update camera and uniforms
   updateCameraAndUniforms(view, dt, time, clampedDt);
 
+  // Block instances for this frame (all boards). Built before the uniform upload because the
+  // builder also places the magnet centre the block fragment uniforms carry.
+  buildBoardInstances(view);
+
   // Particle upload
   uploadParticles(view);
 
@@ -150,6 +153,22 @@ export function executeRenderLoop(view: WebGPUViewHost, dt: number) {
 
   updateAdaptiveQuality(view, gpuFrameMs);
   updatePerfOverlay(view, gpuFrameMs, timerSnap ?? null);
+}
+
+/** Fill the board pass's instance list: one board, or both in local versus. */
+function buildBoardInstances(view: WebGPUViewHost) {
+  const pass = view.boardPass;
+  if (!pass) return;
+  pass.beginFrame();
+  const state = view.state;
+  if (!state) return;
+  const stateB = view.splitScreen?.active ? view.splitScreen.stateB : null;
+  if (!stateB) {
+    pass.addBoard(state, view.currentTheme, view.visualEffects, view.visualX, view.visualY);
+    return;
+  }
+  pass.addBoard(state, view.currentTheme, view.visualEffects, view.visualX, view.visualY, SPLIT_BOARD_OFFSETS.left);
+  pass.addBoard(stateB, view.currentTheme, view.visualEffects, view.visualX2 ?? 0, view.visualY2 ?? 0, SPLIT_BOARD_OFFSETS.right);
 }
 
 /**
@@ -475,9 +494,6 @@ function updatePostProcessUniforms(view: WebGPUViewHost, time: number) {
     view._postProcessParams.chromaticIntensity += (bands.bass || 0.0) * 0.8 + (bands.mid || 0.0) * 0.3;
   }
 
-  // Drive border glow (per-side pulsing) via the helper in viewPlayfield (uniforms + shader primary).
-  updateBorderAudioGlow(view.vertexUniformBuffer_border || null, 0, 0, 0, view.device || null);
-
   const ppUniforms = postProcessUniforms.pack(view._postProcessParams);
   view.device.queue.writeBuffer(view.postProcessUniformBuffer, 0, ppUniforms);
 }
@@ -588,20 +604,10 @@ function renderMainPass(
     passEncoder.setBindGroup(0, view.gridBindGroup);
     passEncoder.setVertexBuffer(0, view.gridVertexBuffer);
     passEncoder.draw(view.gridVertexCount);
-
-    view.blockRenderer.updateUniforms(view.state);
-    view.blockRenderer.draw(passEncoder);
-  } else {
-    const boards = [
-      { state: view.state, vx: view.visualX, vy: view.visualY, offset: SPLIT_BOARD_OFFSETS.left },
-      { state: view.splitScreen.stateB, vx: view.visualX2, vy: view.visualY2, offset: SPLIT_BOARD_OFFSETS.right },
-    ];
-    for (const b of boards) {
-      if (!b.state) continue;
-      view.blockRenderer.updateUniforms(b.state, b.vx, b.vy, b.offset);
-      view.blockRenderer.draw(passEncoder);
-    }
   }
+
+  // Border + every board: two instanced draws, whatever the block count.
+  view.boardPass?.encode(passEncoder, view.vpMatrix as Float32Array);
 
   // Particles (only if active and enabled)
   if (view.useParticles !== false && result.hasActiveParticles) {

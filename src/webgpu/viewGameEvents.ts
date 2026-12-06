@@ -661,7 +661,6 @@ export function renderMainScreen(view: ViewEventHost, state: GameState): void {
     }
   }
 
-  void view.renderPlayfield_WebGPU(state);
   const queue = state.nextQueue?.length ? state.nextQueue : [state.nextPiece];
   if (queue.length > 1) {
     renderNextQueue(view.nextPieceContext, queue, view.currentTheme, 22);

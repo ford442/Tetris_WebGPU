@@ -65,7 +65,7 @@
 
             // Subtle magnetic UV wobble on placed blocks within ~2 rows of active piece.
             // "Lean toward" the falling piece via small signed UV offset proportional to horiz world distance.
-            // Stash + strength computed in viewPlayfield.ts each frame; zeroed on lock (no activePiece).
+            // Stash + strength computed in blockInstances.ts each frame; zeroed on lock (no activePiece).
             if (fUniforms.magnetStrength > 0.01) {
                 let dx = vWorldPos.x - fUniforms.magnetWorldX;
                 let dy = abs(vWorldPos.y - fUniforms.magnetWorldY);

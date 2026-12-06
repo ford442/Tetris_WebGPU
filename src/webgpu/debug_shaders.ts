@@ -4,12 +4,11 @@
  */
 
 export const DebugTextureShaders = () => {
+  // Same inputs as the production instanced vertex stage (vertex.wgsl) and the same explicit
+  // pipeline layout: @group(0) frame, @group(1) material. Only bindings 2/3 are read here.
   const vertex = `
             struct Uniforms {
-                viewProjectionMatrix : mat4x4<f32>,
-                modelMatrix : mat4x4<f32>,
-                normalMatrix : mat4x4<f32>,  
-                colorVertex : vec4<f32>              
+                viewProjectionMatrix : mat4x4<f32>
             };
             @binding(0) @group(0) var<uniform> uniforms : Uniforms;
 
@@ -20,23 +19,25 @@ export const DebugTextureShaders = () => {
                 @location(2) vColor : vec4<f32>,
                 @location(3) vUV : vec2<f32>
             };
-          
+
             @vertex
-            fn main(@location(0) position: vec4<f32>, @location(1) normal: vec4<f32>, @location(2) uv: vec2<f32>) -> Output {
+            fn main(@location(0) position: vec4<f32>, @location(1) normal: vec4<f32>, @location(2) uv: vec2<f32>,
+                    @location(3) instancePos: vec3<f32>, @location(4) instanceColor: vec4<f32>,
+                    @location(5) instanceScale: vec2<f32>) -> Output {
                 var output: Output;
-                let mPosition:vec4<f32> = uniforms.modelMatrix * position;
+                let mPosition = vec4<f32>(position.xy * instanceScale + instancePos.xy, position.z + instancePos.z, position.w);
                 output.vPosition = mPosition;
-                output.vNormal   = uniforms.normalMatrix * normal;
+                output.vNormal   = normal;
                 output.Position  = uniforms.viewProjectionMatrix * mPosition;
-                output.vColor    = uniforms.colorVertex;
+                output.vColor    = instanceColor;
                 output.vUV       = uv;
                 return output;
             }`;
 
   // Debug mode 1: Show raw texture
   const fragmentRawTexture = `
-            @binding(2) @group(0) var blockTexture: texture_2d<f32>;
-            @binding(3) @group(0) var blockSamplerColor: sampler;
+            @binding(2) @group(1) var blockTexture: texture_2d<f32>;
+            @binding(3) @group(1) var blockSamplerColor: sampler;
 
             @fragment
             fn main(@location(0) vPosition: vec4<f32>, @location(1) vNormal: vec4<f32>,@location(2) vColor: vec4<f32>, @location(3) vUV: vec2<f32>) ->  @location(0) vec4<f32> {
@@ -49,8 +50,8 @@ export const DebugTextureShaders = () => {
 
   // Debug mode 2: Show luminance/brightness
   const fragmentLuminance = `
-            @binding(2) @group(0) var blockTexture: texture_2d<f32>;
-            @binding(3) @group(0) var blockSamplerColor: sampler;
+            @binding(2) @group(1) var blockTexture: texture_2d<f32>;
+            @binding(3) @group(1) var blockSamplerColor: sampler;
 
             @fragment
             fn main(@location(0) vPosition: vec4<f32>, @location(1) vNormal: vec4<f32>,@location(2) vColor: vec4<f32>, @location(3) vUV: vec2<f32>) ->  @location(0) vec4<f32> {
@@ -65,8 +66,8 @@ export const DebugTextureShaders = () => {
 
   // Debug mode 3: Show metal/glass mask
   const fragmentMask = `
-            @binding(2) @group(0) var blockTexture: texture_2d<f32>;
-            @binding(3) @group(0) var blockSamplerColor: sampler;
+            @binding(2) @group(1) var blockTexture: texture_2d<f32>;
+            @binding(3) @group(1) var blockSamplerColor: sampler;
 
             @fragment
             fn main(@location(0) vPosition: vec4<f32>, @location(1) vNormal: vec4<f32>,@location(2) vColor: vec4<f32>, @location(3) vUV: vec2<f32>) ->  @location(0) vec4<f32> {
@@ -106,8 +107,8 @@ export const DebugTextureShaders = () => {
 
   // Debug mode 6: Show baked metal-frame alpha (stored in texColor.a)
   const fragmentBakedMetalAlpha = `
-            @binding(2) @group(0) var blockTexture: texture_2d<f32>;
-            @binding(3) @group(0) var blockSamplerColor: sampler;
+            @binding(2) @group(1) var blockTexture: texture_2d<f32>;
+            @binding(3) @group(1) var blockSamplerColor: sampler;
 
             @fragment
             fn main(@location(0) vPosition: vec4<f32>, @location(1) vNormal: vec4<f32>,@location(2) vColor: vec4<f32>, @location(3) vUV: vec2<f32>) ->  @location(0) vec4<f32> {
@@ -117,8 +118,8 @@ export const DebugTextureShaders = () => {
 
   // Debug mode 7: Show baked glass mask derived from alpha channel
   const fragmentGlassMask = `
-            @binding(2) @group(0) var blockTexture: texture_2d<f32>;
-            @binding(3) @group(0) var blockSamplerColor: sampler;
+            @binding(2) @group(1) var blockTexture: texture_2d<f32>;
+            @binding(3) @group(1) var blockSamplerColor: sampler;
 
             @fragment
             fn main(@location(0) vPosition: vec4<f32>, @location(1) vNormal: vec4<f32>,@location(2) vColor: vec4<f32>, @location(3) vUV: vec2<f32>) ->  @location(0) vec4<f32> {
@@ -129,8 +130,8 @@ export const DebugTextureShaders = () => {
 
   // Debug mode 8: Approximate final alpha (glass opacity driven by baked glass mask)
   const fragmentFinalAlphaApprox = `
-            @binding(2) @group(0) var blockTexture: texture_2d<f32>;
-            @binding(3) @group(0) var blockSamplerColor: sampler;
+            @binding(2) @group(1) var blockTexture: texture_2d<f32>;
+            @binding(3) @group(1) var blockSamplerColor: sampler;
 
             @fragment
             fn main(@location(0) vPosition: vec4<f32>, @location(1) vNormal: vec4<f32>,@location(2) vColor: vec4<f32>, @location(3) vUV: vec2<f32>) ->  @location(0) vec4<f32> {

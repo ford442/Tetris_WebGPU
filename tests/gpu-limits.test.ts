@@ -43,14 +43,36 @@ describe('requested features are all used', () => {
 });
 
 describe('required limits are derived from what shaders bind', () => {
-  it('every shader binds @group(0) only, which is what maxBindGroups: 1 asserts', () => {
+  it('maxBindGroups is one more than the highest @group any shader declares', () => {
     const files = [
       ...walk(join(ROOT, 'src'), ['.ts', '.wgsl']),
       ...walk(join(ROOT, 'cpp', 'src'), ['.cpp', '.h', '.wgsl']),
     ];
-    const offenders = files.filter((f) => /@group\(\s*[1-9]/.test(readFileSync(f, 'utf8')));
-    expect(offenders).toEqual([]);
-    expect(REQUIRED_GPU_LIMITS.maxBindGroups).toBe(1);
+    let highest = 0;
+    const groupUsers = new Map<number, string[]>();
+    for (const f of files) {
+      // Declarations only (`@binding(n) @group(g) var` or `@group(g) @binding(n) var`), not prose.
+      const text = readFileSync(f, 'utf8');
+      const decls = [
+        ...text.matchAll(/@binding\(\s*\d+\s*\)\s*@group\(\s*(\d+)\s*\)\s*var/g),
+        ...text.matchAll(/@group\(\s*(\d+)\s*\)\s*@binding\(\s*\d+\s*\)\s*var/g),
+      ];
+      for (const m of decls) {
+        const g = Number(m[1]);
+        highest = Math.max(highest, g);
+        const users = groupUsers.get(g) ?? [];
+        if (!users.includes(f)) users.push(f);
+        groupUsers.set(g, users);
+      }
+    }
+    expect(REQUIRED_GPU_LIMITS.maxBindGroups).toBe(highest + 1);
+    expect(highest).toBe(1);
+    // Only the block pipeline (and its ?debug variant) uses a second group.
+    const second = (groupUsers.get(1) ?? []).map((f) => f.slice(ROOT.length + 1)).sort();
+    expect(second).toEqual([
+      'src/webgpu/debug_shaders.ts',
+      'src/webgpu/shaders/block/bindings.wgsl.ts',
+    ]);
   });
 
   it('keeps the compute floor', () => {
