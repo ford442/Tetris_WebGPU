@@ -3,50 +3,42 @@ name: C++ Renderer (Emscripten)
 on:
   workflow_dispatch:
   push:
-    paths:
-      - 'cpp/**'
-      - 'public/cpp/**'
-      - 'shared/**'
-      - 'public/block-material.json'
-      - 'src/webgpu/shaders/wgsl/block/**'
-      - 'scripts/build-cpp.mjs'
-      - 'scripts/generate-cpp-*.mjs'
-      - 'scripts/verify-cpp-artifact.mjs'
-      - 'scripts/lint-cpp.mjs'
-      - 'scripts/cpp-size-report.mjs'
-      - 'scripts/lib/cppProvenance.mjs'
-      - 'scripts/lib/cppBuildConfig.mjs'
-      - 'scripts/lib/blockMaterialSchema.mjs'
-      - 'src/viewCpp/CppRendererLoader.ts'
-      - '.clang-format'
-      - '.clang-tidy'
-      - '.emsdk-version'
-      - '.github/workflows/cpp-renderer.yml'
+    branches: [main]
   pull_request:
-    paths:
-      - 'cpp/**'
-      - 'public/cpp/**'
-      - 'shared/**'
-      - 'public/block-material.json'
-      - 'src/webgpu/shaders/wgsl/block/**'
-      - 'scripts/build-cpp.mjs'
-      - 'scripts/generate-cpp-*.mjs'
-      - 'scripts/verify-cpp-artifact.mjs'
-      - 'scripts/lint-cpp.mjs'
-      - 'scripts/cpp-size-report.mjs'
-      - 'scripts/lib/cppProvenance.mjs'
-      - 'scripts/lib/cppBuildConfig.mjs'
-      - 'scripts/lib/blockMaterialSchema.mjs'
-      - 'src/viewCpp/CppRendererLoader.ts'
-      - '.clang-format'
-      - '.clang-tidy'
-      - '.emsdk-version'
-      - '.github/workflows/cpp-renderer.yml'
 
 jobs:
+  # Path filters on `on:` would leave required checks "pending forever" on PRs that touch no
+  # matching file, so the filter lives here and `cpp-gate` (the job to require) always runs.
+  changes:
+    name: Which paths changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$BASE_SHA"...HEAD | grep -Eq '^(cpp/|public/cpp/|shared/|public/block-material\.json|src/webgpu/shaders/wgsl/block/|scripts/build-cpp\.mjs|scripts/generate-cpp-|scripts/verify-cpp-artifact\.mjs|scripts/lint-cpp\.mjs|scripts/cpp-size-report\.mjs|scripts/lib/cppProvenance\.mjs|scripts/lib/cppBuildConfig\.mjs|scripts/lib/blockMaterialSchema\.mjs|src/viewCpp/CppRendererLoader\.ts|\.clang-format|\.clang-tidy|\.emsdk-version|\.github/workflows/cpp-renderer\.yml)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # Host-compiler checks: no emsdk, so this finishes in about a minute. Pinned to one
   # Ubuntu release + clang 18 so clang-format output is the same here and locally.
   cpp-host-checks:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -58,7 +50,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install clang-format, clang-tidy, cmake, ninja
         run: |
@@ -80,6 +72,8 @@ jobs:
         run: npm run cpp:test:native
 
   cpp-renderer:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -93,7 +87,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
           cache-dependency-path: package-lock.json
 
@@ -212,3 +206,19 @@ jobs:
             build/cpp-size/size-report.json
             build/cpp-size/size-report.md
           if-no-files-found: error
+
+  # The single check to require in branch protection / the ruleset: green when every job passed
+  # or was legitimately skipped because no relevant path changed; red on failure or cancellation.
+  cpp-gate:
+    name: C++ renderer gate
+    if: always()
+    needs: [changes, cpp-host-checks, cpp-renderer]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needs results: $RESULTS"
+          if echo "$RESULTS" | grep -Eq 'failure|cancelled'; then
+            exit 1
+          fi

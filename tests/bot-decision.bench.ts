@@ -1,5 +1,5 @@
 /**
- * Decision-latency benchmark. Tracked, not gated (the gate is tests/bot-performance.test.ts):
+ * Decision-latency benchmark. Tracked, not gated (tests/bot-performance.test.ts gates medians and node budgets):
  *
  *   npm run bot:bench
  *
@@ -23,5 +23,10 @@ describe('one bot decision', () => {
   bench('greedy      depth 1 beam 1  (Easy)', () => void core.search(next(), { depth: 1, beam: 1 }));
   bench('depth 2 beam 6                (Normal)', () => void core.search(next(), { depth: 2, beam: 6 }));
   bench('depth 4 beam 12               (Hard)', () => void core.search(next(), { depth: 4, beam: 12 }));
+  bench('10-node slice, depth 6 beam 16 (single-thread fallback idle callback)', () => {
+    core.setPosition(next());
+    core.searchBegin({ depth: 6, beam: 16 });
+    core.searchStep(10);
+  });
   bench('depth 6 beam 16               (Expert)', () => void core.search(next(), { depth: 6, beam: 16 }));
 });

@@ -14,6 +14,7 @@ import {
   createBlockTextureColorBindingView,
   createBlockTextureMaskBindingView,
   createBlockTextureMaskSamplerDescriptor,
+  ATLAS_BLOCK_TEXTURE_PRESET,
   SINGLE_TILE_TEXTURE_CONFIG,
   type BlockTextureGradient,
   type BlockTexturePainter,
@@ -62,7 +63,7 @@ describe('block texture helpers', () => {
 
   it('resolves the block texture asset from the deployment base', () => {
     const url = resolveBlockTextureUrl('https://example.com/src/webgpu/blockTexture.ts');
-    expect(url.startsWith('/block.png')).toBe(true);
+    expect(url.startsWith('/block-tile.webp')).toBe(true);
     expect(url).toMatch(/[?&]v=[0-9a-f]{8}$/);
   });
 
@@ -141,8 +142,20 @@ describe('block texture configuration', () => {
     resetBlockTextureConfig();
   });
 
-  it('has correct default configuration', () => {
+  it('defaults to the shipped cropped tile', () => {
     const config = getBlockTextureConfig();
+    expect(config.url).toBe('block-tile.webp');
+    expect(config.samplingMode).toBe('single');
+    expect(config.subregionX).toBe(0);
+    expect(config.subregionY).toBe(0);
+    expect(config.subregionWidth).toBe(1);
+    expect(config.subregionHeight).toBe(1);
+    expect(config.subregionInset).toBe(0);
+    expect(config.materialDetectionMode).toBe('warmth');
+  });
+
+  it('keeps the block.png atlas crop as a named authoring preset', () => {
+    const config = ATLAS_BLOCK_TEXTURE_PRESET;
     expect(config.url).toBe('block.png');
     expect(config.samplingMode).toBe('subregion');
     expect(config.subregionX).toBeCloseTo(0.368, 3);
@@ -150,8 +163,7 @@ describe('block texture configuration', () => {
     expect(config.subregionWidth).toBeCloseTo(0.247, 3);
     expect(config.subregionHeight).toBeCloseTo(0.446, 3);
     expect(config.subregionInset).toBeCloseTo(0.01, 3);
-    // Warmth, not color_signal: see the comment on DEFAULT_BLOCK_TEXTURE_CONFIG —
-    // color_signal classified most of the crystal window as metal on this atlas.
+    // Warmth, not color_signal: color_signal classified most of the crystal window as metal on this atlas.
     expect(config.materialDetectionMode).toBe('warmth');
   });
 
@@ -166,7 +178,7 @@ describe('block texture configuration', () => {
     const config = getBlockTextureConfig();
     expect(config.url).toBe('./custom.png');
     // Other values should remain unchanged
-    expect(config.samplingMode).toBe('subregion');
+    expect(config.samplingMode).toBe('single');
   });
 
   it('can switch to single tile mode', () => {
@@ -255,11 +267,11 @@ describe('block texture configuration', () => {
   });
 
   it('resets to defaults correctly', () => {
-    setBlockTextureConfig({ url: './changed.png', samplingMode: 'single' });
+    setBlockTextureConfig({ url: './changed.png', samplingMode: 'subregion' });
     resetBlockTextureConfig();
     const config = getBlockTextureConfig();
-    expect(config.url).toBe('block.png');
-    expect(config.samplingMode).toBe('subregion');
+    expect(config.url).toBe('block-tile.webp');
+    expect(config.samplingMode).toBe('single');
   });
 
   it('returns correct atlas sampling params', () => {

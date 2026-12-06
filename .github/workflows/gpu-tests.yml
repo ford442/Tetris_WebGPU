@@ -8,45 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - 'src/webgpu/**'
-      - 'src/viewWebGL2/**'
-      - 'src/viewCpp/**'
-      - 'src/view/**'
-      - 'src/deterministic.ts'
-      - 'src/replay/**'
-      - 'index.ts'
-      - 'cpp/**'
-      - 'public/cpp/**'
-      - 'shared/**'
-      - 'public/block-material.json'
-      - 'scripts/validate-wgsl.ts'
-      - 'scripts/generate-cpp-*.mjs'
-      - 'tests/**'
-      - 'playwright.config.ts'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/gpu-tests.yml'
   pull_request:
-    paths:
-      - 'src/webgpu/**'
-      - 'src/viewWebGL2/**'
-      - 'src/viewCpp/**'
-      - 'src/view/**'
-      - 'src/deterministic.ts'
-      - 'src/replay/**'
-      - 'index.ts'
-      - 'cpp/**'
-      - 'public/cpp/**'
-      - 'shared/**'
-      - 'public/block-material.json'
-      - 'scripts/validate-wgsl.ts'
-      - 'scripts/generate-cpp-*.mjs'
-      - 'tests/**'
-      - 'playwright.config.ts'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/workflows/gpu-tests.yml'
 
 concurrency:
   group: gpu-${{ github.workflow }}-${{ github.ref }}
@@ -56,7 +18,36 @@ permissions:
   contents: read
 
 jobs:
+  # Path filters on `on:` would leave required checks "pending forever" on PRs that touch no
+  # matching file, so the filter lives here and `gpu-gate` (the job to require) always runs.
+  changes:
+    name: Which paths changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$BASE_SHA"...HEAD | grep -Eq '^(src/webgpu/|src/viewWebGL2/|src/viewCpp/|src/view/|src/deterministic\.ts|src/replay/|index\.ts|cpp/|public/cpp/|shared/|public/block-material\.json|scripts/validate-wgsl\.ts|scripts/generate-cpp-|tests/|playwright\.config\.ts|package\.json|package-lock\.json|\.github/workflows/gpu-tests\.yml)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   wgsl-and-chores:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     name: WGSL compile + chore kernel parity
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -90,6 +81,8 @@ jobs:
         run: npm run test:gpu
 
   e2e:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     name: Browser E2E + visual regression
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -113,7 +106,10 @@ jobs:
         run: npm run build
 
       - name: Run E2E
-        run: npm run e2e
+        env:
+          # Browser stderr (GPU process crashes, 'Target crashed' causes) goes into e2e-browser.log.
+          DEBUG: pw:browser
+        run: npm run e2e 2>&1 | tee e2e-browser.log
 
       - name: Upload diffs and report
         if: always()
@@ -125,3 +121,20 @@ jobs:
           path: |
             test-results/
             playwright-report/
+            e2e-browser.log
+
+  # The single check to require in branch protection / the ruleset: green when every job passed
+  # or was legitimately skipped because no relevant path changed; red on failure or cancellation.
+  gpu-gate:
+    name: GPU tests gate
+    if: always()
+    needs: [changes, wgsl-and-chores, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "needs results: $RESULTS"
+          if echo "$RESULTS" | grep -Eq 'failure|cancelled'; then
+            exit 1
+          fi
