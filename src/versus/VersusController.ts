@@ -6,6 +6,7 @@ import Game from '../game.js';
 import type { IView } from '../view/IView.js';
 import type { WebGPUViewHost } from '../view/viewTypes.js';
 import type SoundManager from '../sound.js';
+import type { PlayerAction } from './inputMaps.js';
 import { loadGameSettings } from '../config/gameSettings.js';
 import type { Action, PlayerIndex } from '../input/actions.js';
 import { DasArr } from '../input/dasArr.js';
@@ -61,6 +62,7 @@ export default class VersusController implements InputSink {
   private lastTime = 0;
   /** Real time not yet consumed by fixed SIM_TICK_MS rules ticks. */
   private simAccumMs = 0;
+  private needsReset = false;
   private boundKeyDown: (e: KeyboardEvent) => void;
   private readonly inputSources: InputSource[];
   private readonly gamepad: GamepadSource;
@@ -178,8 +180,9 @@ export default class VersusController implements InputSink {
     this.simAccumMs = 0;
     this.releaseAllInputs();
 
-    if (!this.players[0].game.activPiece || this.players[0].game.isRunEnded) {
+    if (this.needsReset || !this.players[0].game.activPiece || this.players[0].game.isRunEnded) {
       this.resetGames();
+      this.needsReset = false;
     }
 
     this.soundManager.musicManager.play();
@@ -219,6 +222,17 @@ export default class VersusController implements InputSink {
     if (this.isPaused) this.resume();
     else if (this.isPlaying) this.pause();
     else this.play();
+  }
+
+  stop(): void {
+    if (this.gameLoopID) cancelAnimationFrame(this.gameLoopID);
+    this.gameLoopID = null;
+    this.isPlaying = false;
+    this.isPaused = false;
+    this.needsReset = true;
+    this.releaseAllInputs();
+    this.disableSplitScreen();
+    this.hidePauseMenu();
   }
 
   reset(): void {

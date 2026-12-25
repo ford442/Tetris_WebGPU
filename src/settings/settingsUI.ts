@@ -18,6 +18,8 @@ import { getWebgpuProbe } from '../webgpu/bootProbe.js';
 import { describeHdrStatus } from '../webgpu/presentation.js';
 import type { ColorPaletteId } from '../a11y/colorPalettes.js';
 import type { ReducedMotionPref } from '../a11y/accessibility.js';
+import { initInputSettingsUI } from './inputSettingsUI.js';
+import { INPUT_SETTINGS_CHANGE_EVENT } from './inputSettings.js';
 import type { ControlSettings } from '../input/controlSettings.js';
 
 type SettingsView = IView & {
@@ -91,6 +93,7 @@ export function initSettingsUI(view: SettingsView): SettingsUIHandle {
   const reducedMotionSelect = document.getElementById('settings-reduced-motion') as HTMLSelectElement | null;
   const rendererDisplay = document.getElementById('settings-renderer-display');
   const qualityCustomHint = document.getElementById('settings-quality-custom-hint');
+  let inputControls: ReturnType<typeof initInputSettingsUI> | undefined;
 
   function updateRendererDisplay(): void {
     if (!rendererDisplay) return;
@@ -127,6 +130,7 @@ export function initSettingsUI(view: SettingsView): SettingsUIHandle {
     if (hdrStatus) hdrStatus.textContent = describeHdrStatus(getWebgpuProbe()?.presentation ?? null);
     if (colorPaletteSelect) colorPaletteSelect.value = settings.colorPalette;
     if (reducedMotionSelect) reducedMotionSelect.value = settings.reducedMotion;
+    inputControls?.sync();
     updateRendererDisplay();
   }
 
@@ -215,6 +219,13 @@ export function initSettingsUI(view: SettingsView): SettingsUIHandle {
     });
   });
 
+  const settingsSection = document.querySelector<HTMLElement>('.pause-settings-section');
+  if (settingsSection) {
+    inputControls = initInputSettingsUI(settingsSection, () => settings.input, (input) => {
+      persistAndApply({ ...settings, input });
+      window.dispatchEvent(new CustomEvent(INPUT_SETTINGS_CHANGE_EVENT, { detail: input }));
+    });
+  }
   syncControls();
   applyToView(view, settings);
 

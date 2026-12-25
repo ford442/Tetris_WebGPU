@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { REPLAY_ACTION } from '../src/replay/actions.js';
 import { hashGameState } from '../src/replay/boardHash.js';
 import {
@@ -10,7 +10,8 @@ import {
   toShareCode,
   type ReplayInputEvent,
 } from '../src/replay/format.js';
-import { runSimulation } from '../src/replay/simulator.js';
+import { runReplayFile, runSimulation } from '../src/replay/simulator.js';
+import { createDefaultSettings, SETTINGS_STORAGE_KEY } from '../src/config/gameSettings.js';
 
 describe('replay determinism', () => {
   const seed = 0xdecafbad;
@@ -36,6 +37,29 @@ describe('replay determinism', () => {
     const hashB = hashGameState(b.game.playfield, b.game.score, b.game.lines);
     expect(hashB).toBe(hashA);
     expect(hashA).not.toBe(0);
+  });
+
+  it('plays recorded actions identically regardless of live handling settings', () => {
+    const file = createReplayFile(
+      { seed, mode: 'marathon', tickMs: 1000 / 60, frames: maxFrame },
+      events,
+    );
+    const settings = createDefaultSettings();
+    const storage = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    });
+    try {
+      settings.input.players.player1.timing = { dasMs: 0, arrMs: 0, softDropFactor: 1000, dasCutMs: 0 };
+      storage.set(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+      const fast = runReplayFile(file).boardHash();
+      settings.input.players.player1.timing = { dasMs: 1000, arrMs: 1000, softDropFactor: 1, dasCutMs: 1000 };
+      storage.set(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+      expect(runReplayFile(file).boardHash()).toBe(fast);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('encodes and decodes input stream losslessly', () => {

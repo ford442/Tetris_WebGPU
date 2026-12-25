@@ -94,6 +94,8 @@ export class RunStats {
       moves: this.moves,
       rotations: this.rotations,
       hardDrops: this.hardDrops,
+      inputs: this.inputs,
+      keysPerPiece: this.piecesPlaced ? this.inputs / this.piecesPlaced : 0,
       finesseFaults: this.finesseFaults,
       keyPresses: this.keyPresses,
       keysPerPiece: this.piecesPlaced > 0 ? this.keyPresses / this.piecesPlaced : 0,

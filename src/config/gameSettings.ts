@@ -13,6 +13,7 @@ import { GHOST_CONFIG, NEXT_QUEUE_CONFIG } from './gameConfig.js';
 import type { ColorPaletteId } from '../a11y/colorPalettes.js';
 import { parseColorPaletteId } from '../a11y/colorPalettes.js';
 import type { ReducedMotionPref } from '../a11y/accessibility.js';
+import { createDefaultInputSettings, parseInputSettings, type InputSettings } from '../settings/inputSettings.js';
 import {
   defaultControlSettings,
   parseControlSettings,
@@ -20,6 +21,7 @@ import {
 } from '../input/controlSettings.js';
 
 export type { QualityPreset } from './renderConfig.js';
+export * from '../settings/inputSettings.js';
 
 export type GpuPowerPreference = 'auto' | 'high-performance' | 'low-power';
 
@@ -69,6 +71,8 @@ export interface GameSettings {
   lockQuality: boolean;
   /** Show GPU/frame perf overlay (also enabled via <code>?perf=1</code>). */
   showPerfOverlay: boolean;
+  /** Per-player keyboard and timing preferences. */
+  input: InputSettings;
   /** Key bindings, handling (DAS/ARR/…), gamepad and input-display options. */
   controls: ControlSettings;
 }
@@ -151,6 +155,7 @@ export function settingsFromPreset(
     adaptiveQuality: true,
     lockQuality: false,
     showPerfOverlay: false,
+    input: createDefaultInputSettings(),
     controls: defaultControlSettings(),
   };
 }
@@ -200,7 +205,7 @@ export function migrateSettings(raw: Record<string, unknown>): Record<string, un
 
 /** Parse raw JSON from localStorage into validated GameSettings. */
 export function parseGameSettings(raw: unknown, fallback: GameSettings = createDefaultSettings()): GameSettings {
-  if (!raw || typeof raw !== 'object') return { ...fallback };
+  if (!raw || typeof raw !== 'object') return { ...fallback, input: parseInputSettings(fallback.input) };
 
   const o = migrateSettings(raw as Record<string, unknown>);
   const quality = parseQuality(o.quality);
@@ -242,6 +247,7 @@ export function parseGameSettings(raw: unknown, fallback: GameSettings = createD
     adaptiveQuality: parseBool(o.adaptiveQuality, fallback.adaptiveQuality),
     lockQuality: parseBool(o.lockQuality, fallback.lockQuality),
     showPerfOverlay: parseBool(o.showPerfOverlay, fallback.showPerfOverlay),
+    input: o.input === undefined ? parseInputSettings(fallback.input) : parseInputSettings(o.input),
     controls: parseControlSettings(o.controls, fallback.controls),
   };
 
@@ -264,12 +270,11 @@ export function loadGameSettings(): GameSettings {
     /* fall through to migration / defaults */
   }
 
-  // Migrate legacy reactive-video flag
-  const legacyVideo = localStorage.getItem('tetris_use_reactive_video');
   const defaults = createDefaultSettings();
-  if (legacyVideo !== null) {
-    defaults.reactiveVideo = legacyVideo !== 'false';
-  }
+  try {
+    const legacyVideo = localStorage.getItem('tetris_use_reactive_video');
+    if (legacyVideo !== null) defaults.reactiveVideo = legacyVideo !== 'false';
+  } catch { /* storage unavailable */ }
 
   return defaults;
 }
@@ -285,7 +290,7 @@ export function saveGameSettings(settings: GameSettings): void {
   localStorage.setItem('tetris_use_reactive_video', String(normalized.reactiveVideo));
 }
 
-/** Apply a named quality preset, preserving user toggles for reactive video / glitch / GPU. */
+/** Apply a named quality preset, preserving user toggles and control bindings. */
 export function applyQualityPreset(
   current: GameSettings,
   preset: QualityPreset,

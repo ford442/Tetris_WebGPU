@@ -28,19 +28,22 @@ export class TouchControls {
   private container: HTMLElement | null = null;
   private swipeZone: HTMLElement | null = null;
   private isVisible = false;
-  private onAction: (action: TouchAction) => void;
+  private onAction: (action: TouchAction, repeat: boolean) => void;
   private onFirstTouch?: () => void;
   private config: TouchControlConfig;
   private repeatTimer: ReturnType<typeof setInterval> | null = null;
+  private repeatDelay: ReturnType<typeof setTimeout> | null = null;
   private swipeStart: { x: number; y: number } | null = null;
 
   /** Live DAS/ARR for the on-screen d-pad's own repeat (the player's handling settings). */
   private readonly repeatTiming: () => { das: number; arr: number };
 
   constructor(
-    onAction: (action: TouchAction) => void,
+    onAction: (action: TouchAction, repeat: boolean) => void,
     config: Partial<TouchControlConfig> = {},
     onFirstTouch?: () => void,
+    private readonly onHeldChange?: (action: TouchAction, held: boolean) => void,
+    private readonly repeatEnabled = true,
     repeatTiming: () => { das: number; arr: number } = () => ({ das: INPUT_CONFIG.DAS, arr: INPUT_CONFIG.ARR }),
   ) {
     this.onAction = onAction;
@@ -75,12 +78,12 @@ export class TouchControls {
     this.onFirstTouch?.();
   }
 
-  private fire(action: TouchAction, hapticPattern?: number | number[]): void {
+  private fire(action: TouchAction, hapticPattern?: number | number[], repeat = false): void {
     this.handleFirstTouch();
     if (this.config.enableHaptics) {
       triggerHaptic(hapticPattern ?? 12);
     }
-    this.onAction(action);
+    this.onAction(action, repeat);
   }
 
   show(): void {
@@ -214,6 +217,10 @@ export class TouchControls {
   }
 
   private stopRepeat(): void {
+    if (this.repeatDelay) {
+      clearTimeout(this.repeatDelay);
+      this.repeatDelay = null;
+    }
     if (this.repeatTimer) {
       clearInterval(this.repeatTimer);
       this.repeatTimer = null;
@@ -222,7 +229,7 @@ export class TouchControls {
 
   private startRepeat(action: TouchAction): void {
     this.stopRepeat();
-    this.repeatTimer = setInterval(() => this.fire(action, 4), this.repeatTiming().arr || 16);
+    this.repeatTimer = setInterval(() => this.fire(action, 4, true), this.repeatTiming().arr || 16);
   }
 
   private attachEventListeners(): void {
@@ -237,9 +244,10 @@ export class TouchControls {
       const repeat = button.dataset.repeat === '1';
 
       const press = () => {
+        this.onHeldChange?.(action, true);
         this.fire(action, haptic);
-        if (repeat && (action === 'left' || action === 'right' || action === 'down')) {
-          setTimeout(() => this.startRepeat(action), this.repeatTiming().das);
+        if (this.repeatEnabled && repeat && (action === 'left' || action === 'right' || action === 'down')) {
+          this.repeatDelay = setTimeout(() => this.startRepeat(action), this.repeatTiming().das);
         }
       };
 
@@ -260,6 +268,7 @@ export class TouchControls {
           e.preventDefault();
           e.stopPropagation();
           button.classList.remove('active');
+          this.onHeldChange?.(action, false);
           this.stopRepeat();
         },
         { passive: false },
@@ -269,6 +278,7 @@ export class TouchControls {
         'touchcancel',
         () => {
           button.classList.remove('active');
+          this.onHeldChange?.(action, false);
           this.stopRepeat();
         },
         { passive: true },
@@ -283,11 +293,13 @@ export class TouchControls {
       button.addEventListener('mouseup', (e) => {
         e.preventDefault();
         button.classList.remove('active');
+        this.onHeldChange?.(action, false);
         this.stopRepeat();
       });
 
       button.addEventListener('mouseleave', () => {
         button.classList.remove('active');
+        this.onHeldChange?.(action, false);
         this.stopRepeat();
       });
     });

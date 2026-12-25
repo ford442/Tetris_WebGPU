@@ -1,6 +1,7 @@
 /**
  * Keyboard navigation for pause menu and header controls.
  */
+import { startGamepadMenu, stopGamepadMenu } from './gamepadMenu.js';
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -15,6 +16,7 @@ let pauseTrapActive = false;
 let lastFocusBeforePause: HTMLElement | null = null;
 
 export function initKeyboardNavigation(): void {
+  startGamepadMenu();
   const pauseMenu = document.getElementById('pause-menu');
   if (!pauseMenu) return;
 
@@ -53,8 +55,12 @@ export function initKeyboardNavigation(): void {
 }
 
 export function onPauseMenuOpen(): void {
+  startGamepadMenu();
   const pauseMenu = document.getElementById('pause-menu');
   if (!pauseMenu) return;
+  const mode = document.getElementById('game-mode-select');
+  const pauseMode = document.getElementById('pause-mode-select');
+  if (mode instanceof HTMLSelectElement && pauseMode instanceof HTMLSelectElement) pauseMode.value = mode.value;
   pauseTrapActive = true;
   lastFocusBeforePause = document.activeElement as HTMLElement;
   const items = focusablesWithin(pauseMenu);
@@ -63,6 +69,7 @@ export function onPauseMenuOpen(): void {
 }
 
 export function onPauseMenuClose(): void {
+  stopGamepadMenu();
   pauseTrapActive = false;
   if (lastFocusBeforePause?.focus) {
     lastFocusBeforePause.focus();

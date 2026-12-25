@@ -710,6 +710,40 @@ canvas {
     border-radius: 3px;
 }
 
+.input-settings {
+    margin-top: 12px;
+}
+
+.input-timing,
+.input-bindings {
+    display: grid;
+    gap: 6px;
+}
+
+.input-timing-row,
+.input-binding-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    color: #bbb;
+    font-size: 0.78rem;
+}
+
+.input-timing-row input {
+    flex: 1;
+    min-width: 90px;
+}
+
+.input-timing-row output {
+    min-width: 3em;
+    text-align: right;
+}
+
+.input-binding-row > span {
+    flex: 1 1 110px;
+}
+
 /* Controls Reference */
 .pause-controls {
     width: 100%;

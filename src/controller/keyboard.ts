@@ -12,6 +12,9 @@ import type { IView } from '../view/IView.js';
 import type SoundManager from '../sound.js';
 import type { ReplayActionName } from '../replay/actions.js';
 import { emitSoftDropBurst } from './softDropFx.js';
+import type { InputAction } from '../input/inputSource.js';
+
+/** Logical actions a physical key can map to. */
 import type { Action } from '../input/actions.js';
 import type { DasArr } from '../input/dasArr.js';
 import type { HeldActions } from '../input/heldActions.js';
@@ -134,11 +137,6 @@ export function applyKeyDownAction(host: ControllerInputHost, action: Action): v
             break;
     }
 }
-
-/**
- * A control (key, pad button) was released: clear its held state and, for a direction, hand the lead
- * to the opposite one if that is still held (SOCD).
- */
 export function releaseInput(host: ControllerInputHost, token: string): void {
     const action = host.held.release(token);
     if (action !== undefined) host.dasArr.release(action, host.held);
