@@ -7,6 +7,16 @@ import type { IView } from '../view/IView.js';
 import type { WebGPUViewHost } from '../view/viewTypes.js';
 import type SoundManager from '../sound.js';
 import type { PlayerAction } from './inputMaps.js';
+import { loadGameSettings } from '../config/gameSettings.js';
+import type { Action, PlayerIndex } from '../input/actions.js';
+import { DasArr } from '../input/dasArr.js';
+import { HeldActions } from '../input/heldActions.js';
+import { InputProfile } from '../input/inputProfile.js';
+import type { ActionEvent, InputObserver, InputSink, InputSource, SystemCommand } from '../input/inputSource.js';
+import { KeyboardSource } from '../input/keyboardSource.js';
+import { GamepadSource, type RumbleKind } from '../input/gamepadSource.js';
+import { PadAssigner } from '../input/padAssigner.js';
+import { summarizeMovement } from '../ui/controlsReference.js';
 import { attackRowsFromClear } from './garbage.js';
 import type { TSpinResult } from '../game/tSpin.js';
 import { SPLIT_PARTICLE_CAP } from './splitScreen.js';
@@ -17,39 +27,26 @@ import {
 } from '../a11y/announcer.js';
 import { onPauseMenuClose, onPauseMenuOpen } from '../a11y/keyboardNav.js';
 import { clampDt, reportFrameError } from '../controller/gameLoop.js';
-import { FrameStepper, MAX_CATCHUP_TICKS, SIM_TICK_MS } from '../replay/frameStepper.js';
+import { FrameStepper, MAX_CATCHUP_TICKS, SIM_TICK_MS, gravityIntervalMs } from '../replay/frameStepper.js';
 import { CpuOpponent } from '../bot/CpuOpponent.js';
 import { actionNameToMask, REPLAY_ACTION } from '../replay/actions.js';
-import { GAMEPAD_ACTIONS, GAMEPAD_KEY_MAP, GAMEPAD_MENU, GamepadActionSource, gamepadInput } from '../input/gamepad.js';
-import { KeyboardInputSource, type InputSource } from '../input/inputSource.js';
-import { startGamepadMenu } from '../a11y/gamepadMenu.js';
-import { loadGameSettings } from '../config/gameSettings.js';
-import { INPUT_SETTINGS_CHANGE_EVENT, inputKeyMap, parseInputSettings, type InputSettings } from '../settings/inputSettings.js';
-import { applyDasCut, repeatTiming } from '../input/handling.js';
-import { processDasArrInput } from '../input/dasArr.js';
-import { InputDisplay } from '../input/inputDisplay.js';
-
-type Action = PlayerAction;
 
 interface PlayerSlot {
   game: Game;
-  keyMap: Record<string, Action>;
-  keys: Record<string, boolean>;
-  actionTimers: Record<Action, number>;
-  lastDirection: 'left' | 'right' | null;
+  /** Controls this player is holding right now (keyboard and pad alike). */
+  held: HeldActions;
+  /** This player's own auto-repeat state; handling values come from the profile per player. */
+  dasArr: DasArr;
+  /** `runStats.piecesPlaced` at the last tick: a change means a piece locked (DAS cut delay). */
+  lastPlaced: number;
   /** The shared rules step for this board (gravity, lock delay, mode clock). */
   stepper: FrameStepper;
   lastLevel: number;
   holdCtx: CanvasRenderingContext2D;
   nextCtx: CanvasRenderingContext2D;
-  lastPiecesPlaced: number;
 }
 
-function emptyTimers(): Record<Action, number> {
-  return { left: 0, right: 0, down: 0, rotateCW: 0, rotateCCW: 0, hardDrop: 0, hold: 0 };
-}
-
-export default class VersusController {
+export default class VersusController implements InputSink {
   readonly players: [PlayerSlot, PlayerSlot];
   view: IView;
   viewWebGPU: WebGPUViewHost;
@@ -58,10 +55,6 @@ export default class VersusController {
   isPaused = false;
   gameLoopID: number | null = null;
   wins: [number, number] = [0, 0];
-  readonly inputDisplay: InputDisplay;
-  private inputSettings: InputSettings = loadGameSettings().input;
-  private readonly keyboardSource = new KeyboardInputSource();
-  private readonly gamepadSource = new GamepadActionSource();
 
   /** When set, player 2 is the computer: no keyboard, inputs come from the bot as action masks. */
   private cpu: CpuOpponent | null = null;
@@ -71,10 +64,12 @@ export default class VersusController {
   private simAccumMs = 0;
   private needsReset = false;
   private boundKeyDown: (e: KeyboardEvent) => void;
-  private boundKeyUp: (e: KeyboardEvent) => void;
+  private readonly inputSources: InputSource[];
+  private readonly gamepad: GamepadSource;
+  /** The input display (if shown) watching accepted presses of either player. */
+  inputObserver: InputObserver | null = null;
   private boundBlurOrHidden!: () => void;
   private boundVisibilityChange!: () => void;
-  private boundInputSettings: (event: Event) => void;
 
   constructor(
     view: IView,
@@ -83,11 +78,11 @@ export default class VersusController {
     nextP1: CanvasRenderingContext2D,
     holdP2: CanvasRenderingContext2D,
     nextP2: CanvasRenderingContext2D,
+    readonly profile: InputProfile = new InputProfile(loadGameSettings().controls),
   ) {
     this.view = view;
     this.viewWebGPU = view as WebGPUViewHost;
     this.soundManager = soundManager;
-    this.inputDisplay = new InputDisplay(document.body, 2);
 
     const g0 = new Game();
     const g1 = new Game({ wasmBoardId: 1 });
@@ -99,34 +94,37 @@ export default class VersusController {
     this.players = [
       {
         game: g0,
-        keyMap: { ...inputKeyMap(this.inputSettings.players.player1), ...GAMEPAD_KEY_MAP },
-        keys: {},
-        actionTimers: emptyTimers(),
-        lastDirection: null,
+        held: new HeldActions(),
+        dasArr: new DasArr(),
+        lastPlaced: 0,
         stepper: new FrameStepper(g0),
         lastLevel: 1,
         holdCtx: holdP1,
         nextCtx: nextP1,
-        lastPiecesPlaced: 0,
       },
       {
         game: g1,
-        keyMap: { ...inputKeyMap(this.inputSettings.players.player2), ...GAMEPAD_KEY_MAP },
-        keys: {},
-        actionTimers: emptyTimers(),
-        lastDirection: null,
+        held: new HeldActions(),
+        dasArr: new DasArr(),
+        lastPlaced: 0,
         stepper: new FrameStepper(g1),
         lastLevel: 1,
         holdCtx: holdP2,
         nextCtx: nextP2,
-        lastPiecesPlaced: 0,
       },
     ];
 
     this.boundKeyDown = this.handleKeyDown.bind(this);
-    this.boundKeyUp = this.handleKeyUp.bind(this);
     document.addEventListener('keydown', this.boundKeyDown);
-    document.addEventListener('keyup', this.boundKeyUp);
+
+    // Two seats: a pad claims one on its first press (its remembered player if free, else the first free).
+    const assigner = new PadAssigner(() => 2, (id) => this.profile.controls.gamepad.players[id]);
+    this.gamepad = new GamepadSource(profile, assigner);
+    this.inputSources = [
+      new KeyboardSource(profile, { preventDefault: () => this.isPlaying && !this.isPaused }),
+      this.gamepad,
+    ];
+    for (const source of this.inputSources) source.attach(this);
 
     this.boundBlurOrHidden = () => {
       if (this.isPlaying && !this.isPaused) {
@@ -134,19 +132,6 @@ export default class VersusController {
       }
     };
     window.addEventListener('blur', this.boundBlurOrHidden);
-    this.boundInputSettings = (event: Event) => {
-      const detail = (event as CustomEvent<unknown>).detail;
-      this.inputSettings = detail ? parseInputSettings(detail) : loadGameSettings().input;
-      this.players.forEach((slot, index) => {
-        const settings = index === 0 ? this.inputSettings.players.player1 : this.inputSettings.players.player2;
-        slot.keyMap = { ...inputKeyMap(settings), ...GAMEPAD_KEY_MAP };
-        slot.keys = {};
-        slot.lastDirection = null;
-        Object.assign(slot.actionTimers, emptyTimers());
-      });
-      this.inputDisplay.clear();
-    };
-    window.addEventListener(INPUT_SETTINGS_CHANGE_EVENT, this.boundInputSettings);
     this.boundVisibilityChange = () => {
       if (document.hidden) {
         this.boundBlurOrHidden();
@@ -174,13 +159,11 @@ export default class VersusController {
 
   destroy(): void {
     this.cpu?.dispose();
+    for (const source of this.inputSources) source.detach();
     document.removeEventListener('keydown', this.boundKeyDown);
-    document.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('blur', this.boundBlurOrHidden);
-    window.removeEventListener(INPUT_SETTINGS_CHANGE_EVENT, this.boundInputSettings);
     document.removeEventListener('visibilitychange', this.boundVisibilityChange);
     this.disableSplitScreen();
-    this.inputDisplay.dispose();
   }
 
   get game(): Game {
@@ -193,9 +176,9 @@ export default class VersusController {
     this.enableSplitScreen();
     this.isPlaying = true;
     this.isPaused = false;
-    this.inputDisplay.show();
     this.lastTime = performance.now();
     this.simAccumMs = 0;
+    this.releaseAllInputs();
 
     if (this.needsReset || !this.players[0].game.activPiece || this.players[0].game.isRunEnded) {
       this.resetGames();
@@ -213,16 +196,8 @@ export default class VersusController {
     this.isPaused = true;
     this.isPlaying = false;
 
-    // Clear physical keys and action timers so DAS doesn't keep running after alt-tab
-    for (const player of this.players) {
-      player.keys = {};
-      player.lastDirection = null;
-      for (const action in player.actionTimers) {
-        player.actionTimers[action as Action] = 0;
-      }
-      this.inputDisplay.clear();
-      this.inputDisplay.hide();
-    }
+    // Clear held controls and charges so DAS doesn't keep running after alt-tab
+    this.releaseAllInputs();
 
     if (this.gameLoopID) cancelAnimationFrame(this.gameLoopID);
     this.gameLoopID = null;
@@ -235,9 +210,9 @@ export default class VersusController {
     void this.soundManager.unlockAudio();
     this.isPaused = false;
     this.isPlaying = true;
-    this.inputDisplay.show();
     this.lastTime = performance.now();
     this.simAccumMs = 0;
+    this.releaseAllInputs();
     this.soundManager.musicManager.resume();
     this.hidePauseMenu();
     this.gameLoop();
@@ -255,24 +230,15 @@ export default class VersusController {
     this.isPlaying = false;
     this.isPaused = false;
     this.needsReset = true;
-    for (const slot of this.players) {
-      slot.keys = {};
-      slot.lastDirection = null;
-      Object.assign(slot.actionTimers, emptyTimers());
-    }
-    this.inputDisplay.clear();
-    this.inputDisplay.hide();
+    this.releaseAllInputs();
     this.disableSplitScreen();
     this.hidePauseMenu();
   }
 
   reset(): void {
-    this.inputDisplay.clear();
-    this.inputDisplay.hide();
     this.resetGames();
     this.isPaused = false;
     this.play();
-    if (this.isPlaying) this.inputDisplay.show();
   }
 
   updateHighScoreDisplay(): void {
@@ -292,12 +258,14 @@ export default class VersusController {
 
     if (modeLabel) modeLabel.textContent = this.cpu ? `vs CPU (${this.cpu.difficulty.label})` : 'Local 2P';
     if (primaryLabel) primaryLabel.textContent = 'P1';
-    if (primaryValue) primaryValue.textContent = 'Arrows';
+    if (primaryValue) primaryValue.textContent = summarizeMovement(this.profile.controls.bindings[0]);
     if (secondaryLabel && secondaryValue) {
       secondaryLabel.style.display = '';
       secondaryValue.style.display = '';
       secondaryLabel.textContent = this.cpu ? 'CPU' : 'P2';
-      secondaryValue.textContent = this.cpu ? this.cpu.difficulty.label : 'WASD';
+      secondaryValue.textContent = this.cpu
+        ? this.cpu.difficulty.label
+        : summarizeMovement(this.profile.controls.bindings[1]);
     }
     if (levelBox) levelBox.style.display = 'none';
     this.updateHighScoreDisplay();
@@ -308,9 +276,10 @@ export default class VersusController {
     for (const p of this.players) {
       p.game.reset({ seed: seed + (p === this.players[1] ? 1 : 0) });
       p.stepper.reset();
-      p.lastPiecesPlaced = p.game.runStats.piecesPlaced;
       p.lastLevel = p.game.level;
-      Object.assign(p.actionTimers, emptyTimers());
+      p.lastPlaced = p.game.runStats.piecesPlaced;
+      p.held.clear();
+      p.dasArr.reset();
     }
     this.cpu?.reset(seed ^ 0x5bd1e995);
   }
@@ -347,76 +316,47 @@ export default class VersusController {
     onPauseMenuClose();
   }
 
+  /** Pause keys only; bound action keys arrive through the KeyboardSource. */
   private handleKeyDown(event: KeyboardEvent): void {
     if (event.repeat) return;
-    if (!this.isPlaying && !this.isPaused) return;
-    const code = event.code;
-    if (code === 'Escape' || code === 'Enter') {
-      this.togglePause();
+    if (event.code === 'Escape' || event.code === 'Enter') this.togglePause();
+  }
+
+  /** InputSink: a key or pad button for one of the two boards. */
+  onAction(event: ActionEvent): void {
+    const slot = this.players[event.player];
+    if (!slot) return;
+    if (event.phase === 'up') {
+      this.inputObserver?.observe(event);
+      const action = slot.held.release(event.token);
+      if (action !== undefined) slot.dasArr.release(action, slot.held);
       return;
     }
     if (!this.isPlaying || this.isPaused) return;
+    if (event.player === 1 && this.cpu) return; // the computer owns player 2's board
+    if (slot.game.isRunEnded) return;
+    if (!slot.held.hold(event.token, event.action)) return;
+    slot.game.runStats.recordKeyPress();
+    this.inputObserver?.observe(event);
+    this.executeAction(event.player, event.action);
+    slot.dasArr.press(event.action);
+  }
 
-    for (let i = 0; i < 2; i++) {
-      const slot = this.players[i]!;
-      if (i === 1 && this.cpu) continue; // the computer owns player 2's board
-      const action = slot.keyMap[code];
-      if (!action || slot.game.isRunEnded || slot.keys[code]) continue;
-      this.keyboardSource.set(code, action, true);
-      this.readPlayerInput(i as 0 | 1, this.keyboardSource);
-      this.updateInputDisplay(i as 0 | 1);
-      event.preventDefault();
-      return;
+  onCommand(command: SystemCommand): void {
+    if (command === 'pause') this.togglePause();
+  }
+
+  private releaseAllInputs(): void {
+    for (const source of this.inputSources) source.releaseAll();
+    for (const player of this.players) {
+      player.held.clear();
+      player.dasArr.reset();
     }
+    this.inputObserver?.clear();
   }
 
-  private handleKeyUp(event: KeyboardEvent): void {
-    const code = event.code;
-    this.players.forEach((slot, index) => {
-      const action = slot.keyMap[code];
-      if (action) {
-        this.keyboardSource.set(code, action, false);
-        this.readPlayerInput(index as 0 | 1, this.keyboardSource);
-      }
-      this.updateInputDisplay(index as 0 | 1);
-    });
-  }
-
-  private readPlayerInput(player: 0 | 1, source: InputSource): void {
-    const slot = this.players[player];
-    source.read(({ action, code, kind, repeat }) => {
-      if (kind === 'release') {
-        this.releaseInput(slot, code);
-      } else if (kind === 'sync') {
-        if (!slot.keys[code] && (action === 'left' || action === 'right')) slot.lastDirection = action;
-        slot.keys[code] = true;
-      } else {
-        if (kind === 'press') {
-          slot.keys[code] = true;
-          if (action === 'left' || action === 'right') slot.lastDirection = action;
-        }
-        if (!repeat) slot.game.runStats.recordInput();
-        this.executeAction(player, action);
-        if (action === 'left' || action === 'right' || action === 'down') slot.actionTimers[action] = 0;
-      }
-      return this.isPlaying && !slot.game.isRunEnded;
-    });
-  }
-
-  private updateInputDisplay(player: 0 | 1): void {
-    const slot = this.players[player];
-    this.inputDisplay.setHeldActions(player === 0 ? 1 : 2,
-      GAMEPAD_ACTIONS.filter((action) => Object.keys(slot.keys).some((key) => slot.keys[key] && slot.keyMap[key] === action)));
-  }
-
-  private releaseInput(slot: PlayerSlot, code: string): void {
-    if (!slot.keys[code]) return;
-    slot.keys[code] = false;
-    const action = slot.keyMap[code];
-    if ((action !== 'left' && action !== 'right') || slot.lastDirection !== action) return;
-    if (Object.keys(slot.keys).some((key) => slot.keys[key] && slot.keyMap[key] === action)) return;
-    const other = action === 'left' ? 'right' : 'left';
-    slot.lastDirection = Object.keys(slot.keys).some((key) => slot.keys[key] && slot.keyMap[key] === other) ? other : null;
+  private rumble(player: PlayerIndex, kind: RumbleKind, lines = 0): void {
+    this.gamepad.rumble(player, kind, lines);
   }
 
   private executeAction(player: 0 | 1, action: Action): void {
@@ -468,6 +408,7 @@ export default class VersusController {
     if (mask & REPLAY_ACTION.HOLD && couldHold) this.soundManager.playHold();
     if (!r.hardDropped) return;
     this.soundManager.playHardDrop();
+    if (r.linesCleared.length === 0) this.rumble(player, 'hardDrop');
 
     // Use view's onHardDrop hook for particle systems/visual parity
     if (this.view.onHardDrop) {
@@ -475,6 +416,7 @@ export default class VersusController {
     }
 
     if (r.linesCleared.length > 0) {
+      this.rumble(player, 'lineClear', r.linesCleared.length);
       const combo = g.scoreEvent?.combo ?? 0;
       this.soundManager.playLineClear(r.linesCleared.length, combo, false, g.activPiece?.x ?? 4);
       announceLineClear(
@@ -506,9 +448,6 @@ export default class VersusController {
     const winnerState = this.players[winner].game.getState();
     announce(`${winner === 1 && this.cpu ? 'The computer' : `Player ${winner + 1}`} wins. Score ${winnerState.score.toLocaleString()}.`);
     this.isPlaying = false;
-    this.inputDisplay.clear();
-    this.inputDisplay.hide();
-    startGamepadMenu();
     if (this.gameLoopID) cancelAnimationFrame(this.gameLoopID);
     this.gameLoopID = null;
     const state = this.players[winner].game.getState();
@@ -516,24 +455,33 @@ export default class VersusController {
     this.disableSplitScreen();
   }
 
-  private handleInput(slot: PlayerSlot, player: 0 | 1, dt: number): void {
+  /** Held directions → moves for one board, with that player's own handling. */
+  private handleInput(player: PlayerIndex, dt: number): void {
+    const slot = this.players[player];
     if (slot.game.isRunEnded) return;
-    const timing = player === 0 ? this.inputSettings.players.player1.timing : this.inputSettings.players.player2.timing;
-    if (slot.lastPiecesPlaced !== slot.game.runStats.piecesPlaced) {
-      applyDasCut(slot.actionTimers, timing);
-      slot.lastPiecesPlaced = slot.game.runStats.piecesPlaced;
+    const handling = this.profile.handling(player);
+
+    const placed = slot.game.runStats.piecesPlaced;
+    if (placed !== slot.lastPlaced) {
+      slot.lastPlaced = placed;
+      if (handling.dasCutDelay > 0) slot.dasArr.cut(handling.dasCutDelay);
     }
-    const move = (action: 'left' | 'right' | 'down'): boolean => {
-      const x = slot.game.activPiece.x;
-      const y = slot.game.activPiece.y;
+
+    const step = (action: 'left' | 'right' | 'down'): boolean => {
+      const piece = slot.game.activPiece;
+      const x = piece?.x;
+      const y = piece?.y;
       slot.stepper.press(actionNameToMask(action));
-      return slot.game.activPiece.x !== x || slot.game.activPiece.y !== y;
+      const after = slot.game.activPiece;
+      return after?.x !== x || after?.y !== y;
     };
-    processDasArrInput({
-      keys: slot.keys, keyMap: slot.keyMap, actionTimers: slot.actionTimers,
-      lastDirection: slot.lastDirection, timing: repeatTiming(timing, slot.game.getEffectiveLevel()),
-      moveLeft: () => move('left'), moveRight: () => move('right'), moveDown: () => move('down'),
-    }, dt);
+    slot.dasArr.update(
+      dt,
+      slot.held,
+      handling,
+      { left: () => step('left'), right: () => step('right'), down: () => step('down') },
+      gravityIntervalMs(slot.game.getEffectiveLevel()),
+    );
   }
 
   private gameLoop(): void {
@@ -587,23 +535,17 @@ export default class VersusController {
 
   /** One rules tick for both boards. Returns false once the round is over. */
   private runTick(): boolean {
-    const samples = gamepadInput.poll();
-    if (samples.some((sample) => sample.pressed & GAMEPAD_MENU.pause)) {
-      this.pause();
-      return false;
-    }
+    // The one gamepad sample of this tick (the keyboard is event driven).
+    this.gamepad.poll();
+    if (!this.isPlaying) return false; // a pad's Start / disconnect paused the round
+
     for (let i = 0; i < 2; i++) {
       const slot = this.players[i]!;
       if (slot.game.isRunEnded) continue;
       if (i === 1 && this.cpu) {
         this.cpu.advance(SIM_TICK_MS, slot.game, (mask) => this.applyCpuMask(mask));
       } else {
-        const sample = samples[i]!;
-        this.gamepadSource.setSample(sample);
-        this.readPlayerInput(i as 0 | 1, this.gamepadSource);
-        if (!this.isPlaying || slot.game.isRunEnded) return false;
-        this.updateInputDisplay(i as 0 | 1);
-        this.handleInput(slot, i as 0 | 1, SIM_TICK_MS);
+        this.handleInput(i as PlayerIndex, SIM_TICK_MS);
       }
       if (!this.isPlaying) return false; // a CPU hard drop can end the round
 
@@ -618,6 +560,7 @@ export default class VersusController {
       }
 
       if (result.linesCleared.length > 0) {
+        this.rumble(i as PlayerIndex, 'lineClear', result.linesCleared.length);
         const combo = slot.game.scoreEvent?.combo ?? 0;
         this.soundManager.playLineClear(result.linesCleared.length, combo, false, 4);
         announceLineClear(

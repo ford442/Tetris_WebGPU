@@ -14,6 +14,11 @@ import type { ColorPaletteId } from '../a11y/colorPalettes.js';
 import { parseColorPaletteId } from '../a11y/colorPalettes.js';
 import type { ReducedMotionPref } from '../a11y/accessibility.js';
 import { createDefaultInputSettings, parseInputSettings, type InputSettings } from '../settings/inputSettings.js';
+import {
+  defaultControlSettings,
+  parseControlSettings,
+  type ControlSettings,
+} from '../input/controlSettings.js';
 
 export type { QualityPreset } from './renderConfig.js';
 export * from '../settings/inputSettings.js';
@@ -22,8 +27,14 @@ export type GpuPowerPreference = 'auto' | 'high-performance' | 'low-power';
 
 export type SettingsQuality = QualityPreset | 'custom';
 
+/**
+ * Schema version of the persisted settings. 1 → 2 added `controls` (bindings, handling, gamepad);
+ * {@link migrateSettings} upgrades older blobs, and a blob from a newer build is read best-effort.
+ */
+export const SETTINGS_VERSION = 2;
+
 export interface GameSettings {
-  version: 2;
+  version: typeof SETTINGS_VERSION;
   quality: SettingsQuality;
   renderScale: number;
   bloom: boolean;
@@ -62,6 +73,8 @@ export interface GameSettings {
   showPerfOverlay: boolean;
   /** Per-player keyboard and timing preferences. */
   input: InputSettings;
+  /** Key bindings, handling (DAS/ARR/…), gamepad and input-display options. */
+  controls: ControlSettings;
 }
 
 export const SETTINGS_STORAGE_KEY = 'tetris_settings';
@@ -91,7 +104,7 @@ export function inferQualityFromToggles(settings: Pick<GameSettings,
       ...createDefaultSettings(),
       ...settings,
       quality: preset,
-      version: 2,
+      version: SETTINGS_VERSION,
       reactiveVideo: false,
       glitch: false,
       gpuPower: 'auto',
@@ -119,7 +132,7 @@ export function settingsFromPreset(
 ): GameSettings {
   const p: QualityPresetValues = QUALITY_PRESET_VALUES[preset];
   return {
-    version: 2,
+    version: SETTINGS_VERSION,
     quality: preset,
     renderScale: p.renderScale,
     bloom: p.bloom,
@@ -143,6 +156,7 @@ export function settingsFromPreset(
     lockQuality: false,
     showPerfOverlay: false,
     input: createDefaultInputSettings(),
+    controls: defaultControlSettings(),
   };
 }
 
@@ -177,11 +191,23 @@ function parseReducedMotion(value: unknown, fallback: ReducedMotionPref): Reduce
   return fallback;
 }
 
+/**
+ * Bring a stored settings blob up to {@link SETTINGS_VERSION}. v1 → v2 adds `controls`, which v1
+ * never wrote, so an upgrading player keeps every existing setting and gets the default controls.
+ */
+export function migrateSettings(raw: Record<string, unknown>): Record<string, unknown> {
+  const version = typeof raw.version === 'number' ? raw.version : 1;
+  if (version >= SETTINGS_VERSION) return raw;
+  const migrated: Record<string, unknown> = { ...raw, version: SETTINGS_VERSION };
+  if (!('controls' in migrated)) migrated.controls = defaultControlSettings();
+  return migrated;
+}
+
 /** Parse raw JSON from localStorage into validated GameSettings. */
 export function parseGameSettings(raw: unknown, fallback: GameSettings = createDefaultSettings()): GameSettings {
   if (!raw || typeof raw !== 'object') return { ...fallback, input: parseInputSettings(fallback.input) };
 
-  const o = raw as Record<string, unknown>;
+  const o = migrateSettings(raw as Record<string, unknown>);
   const quality = parseQuality(o.quality);
   const base = quality !== 'custom'
     ? settingsFromPreset(quality as QualityPreset, {
@@ -193,7 +219,7 @@ export function parseGameSettings(raw: unknown, fallback: GameSettings = createD
     : { ...fallback };
 
   const settings: GameSettings = {
-    version: 2,
+    version: SETTINGS_VERSION,
     quality,
     renderScale: parseNumber(o.renderScale, base.renderScale),
     bloom: parseBool(o.bloom, base.bloom),
@@ -222,6 +248,7 @@ export function parseGameSettings(raw: unknown, fallback: GameSettings = createD
     lockQuality: parseBool(o.lockQuality, fallback.lockQuality),
     showPerfOverlay: parseBool(o.showPerfOverlay, fallback.showPerfOverlay),
     input: o.input === undefined ? parseInputSettings(fallback.input) : parseInputSettings(o.input),
+    controls: parseControlSettings(o.controls, fallback.controls),
   };
 
   if (settings.quality === 'custom') {
@@ -263,13 +290,19 @@ export function saveGameSettings(settings: GameSettings): void {
   localStorage.setItem('tetris_use_reactive_video', String(normalized.reactiveVideo));
 }
 
-/** Apply a named quality preset, preserving user toggles for reactive video / glitch / GPU. */
+/** Apply a named quality preset, preserving user toggles and control bindings. */
 export function applyQualityPreset(
   current: GameSettings,
   preset: QualityPreset,
 ): GameSettings {
-  const p = QUALITY_PRESET_VALUES[preset];
-  return { ...current, ...p, quality: preset };
+  const next = settingsFromPreset(preset, {
+    reactiveVideo: current.reactiveVideo,
+    glitch: current.glitch,
+    gpuPower: current.gpuPower,
+    hdrOutput: current.hdrOutput,
+  });
+  // A graphics preset must not touch how the game is controlled.
+  return { ...next, controls: current.controls };
 }
 
 /** WebGPU adapter request option (omit for auto). */

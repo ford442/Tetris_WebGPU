@@ -15,17 +15,21 @@ import { emitSoftDropBurst } from './softDropFx.js';
 import type { InputAction } from '../input/inputSource.js';
 
 /** Logical actions a physical key can map to. */
-export type Action = InputAction;
+import type { Action } from '../input/actions.js';
+import type { DasArr } from '../input/dasArr.js';
+import type { HeldActions } from '../input/heldActions.js';
+
+export type { Action } from '../input/actions.js';
 
 /** The slice of Controller that keyboard handling reads and writes. */
 export interface ControllerInputHost {
   game: Game;
   viewWebGPU: IView;
   soundManager: SoundManager;
-  keys: { [key: string]: boolean };
-  keyMap: { [key: string]: Action };
-  actionTimers: Record<Action, number>;
-  lastDirection: 'left' | 'right' | null;
+  /** Which logical actions are physically held (any device). */
+  held: HeldActions;
+  /** Auto-repeat state: SOCD lead and per-direction charge. */
+  dasArr: DasArr;
   bufferedAction: Action | null;
   bufferedActionTime: number;
   bufferedMoveAction: 'left' | 'right' | null;
@@ -35,14 +39,13 @@ export interface ControllerInputHost {
   playMoveSound(direction: 'left' | 'right' | 'down'): void;
   recordFinesseFault(): void;
   performHardDrop(): void;
-  isActionPressed(action: Action): boolean;
 }
 
 /** First-press behaviour for `action` (key-repeat events never reach here). */
 export function applyKeyDownAction(host: ControllerInputHost, action: Action): void {
     switch (action) {
         case 'left':
-            host.lastDirection = 'left';
+            host.dasArr.press('left');
             {
                 const pxBefore = host.game.activPiece.x;
                 host.press('left');
@@ -54,10 +57,9 @@ export function applyKeyDownAction(host: ControllerInputHost, action: Action): v
                     host.playMoveSound('left');
                 }
             }
-            host.actionTimers.left = 0;
             break;
         case 'right':
-            host.lastDirection = 'right';
+            host.dasArr.press('right');
             {
                 const pxBefore = host.game.activPiece.x;
                 host.press('right');
@@ -69,7 +71,6 @@ export function applyKeyDownAction(host: ControllerInputHost, action: Action): v
                     host.playMoveSound('right');
                 }
             }
-            host.actionTimers.right = 0;
             break;
         case 'down':
             host.press('down');
@@ -77,7 +78,7 @@ export function applyKeyDownAction(host: ControllerInputHost, action: Action): v
             // Remove heavy movement flash to let continuous soft drop take over
             host.viewWebGPU.visualEffects?.triggerSoftDropPressure?.(0.2);
             emitSoftDropBurst(host.game, host.viewWebGPU);
-            host.actionTimers.down = 0;
+            host.dasArr.press('down');
             break;
         case 'rotateCW':
             {
@@ -136,24 +137,7 @@ export function applyKeyDownAction(host: ControllerInputHost, action: Action): v
             break;
     }
 }
-
-/** Key released: clear its pressed state and hand the held direction to the opposite key (SOCD). */
-export function releaseKey(host: ControllerInputHost, code: string): void {
-    if (host.keys[code]) {
-        host.keys[code] = false;
-        const action = host.keyMap[code];
-        if (action === 'left' && host.lastDirection === 'left' && !host.isActionPressed('left')) {
-          if (host.isActionPressed('right')) {
-            host.lastDirection = 'right';
-          } else {
-            host.lastDirection = null;
-          }
-        } else if (action === 'right' && host.lastDirection === 'right' && !host.isActionPressed('right')) {
-          if (host.isActionPressed('left')) {
-            host.lastDirection = 'left';
-          } else {
-            host.lastDirection = null;
-          }
-        }
-    }
+export function releaseInput(host: ControllerInputHost, token: string): void {
+    const action = host.held.release(token);
+    if (action !== undefined) host.dasArr.release(action, host.held);
 }

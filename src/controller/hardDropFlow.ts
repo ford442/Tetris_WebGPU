@@ -24,6 +24,8 @@ export interface HardDropHost {
     pieceType: string,
     pieceCol: number,
   ): void;
+  /** Gamepad haptics (no-op without a pad). Line clears rumble from `playScoringAudio`'s caller. */
+  rumble(kind: 'hardDrop' | 'lineClear', lines?: number): void;
 }
 
 export function runHardDrop(host: HardDropHost): void {
@@ -33,6 +35,7 @@ export function runHardDrop(host: HardDropHost): void {
   const result = host.stepper.press(REPLAY_ACTION.HARD_DROP);
   if (!result.hardDropped) return;
   host.soundManager.playHardDrop();
+  if (result.linesCleared.length === 0) host.rumble('hardDrop');
 
   const snap = host.game.getHardDropSnapshot?.();
   host.viewWebGPU.onHardDrop?.(result.dropX, result.dropGhostY, result.dropDist, result.dropColorIdx, snap?.blocks);

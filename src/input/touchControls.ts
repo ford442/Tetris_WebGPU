@@ -35,14 +35,19 @@ export class TouchControls {
   private repeatDelay: ReturnType<typeof setTimeout> | null = null;
   private swipeStart: { x: number; y: number } | null = null;
 
+  /** Live DAS/ARR for the on-screen d-pad's own repeat (the player's handling settings). */
+  private readonly repeatTiming: () => { das: number; arr: number };
+
   constructor(
     onAction: (action: TouchAction, repeat: boolean) => void,
     config: Partial<TouchControlConfig> = {},
     onFirstTouch?: () => void,
     private readonly onHeldChange?: (action: TouchAction, held: boolean) => void,
     private readonly repeatEnabled = true,
+    repeatTiming: () => { das: number; arr: number } = () => ({ das: INPUT_CONFIG.DAS, arr: INPUT_CONFIG.ARR }),
   ) {
     this.onAction = onAction;
+    this.repeatTiming = repeatTiming;
     this.onFirstTouch = onFirstTouch;
     this.config = {
       enabled: true,
@@ -224,7 +229,7 @@ export class TouchControls {
 
   private startRepeat(action: TouchAction): void {
     this.stopRepeat();
-    this.repeatTimer = setInterval(() => this.fire(action, 4, true), INPUT_CONFIG.ARR || 16);
+    this.repeatTimer = setInterval(() => this.fire(action, 4, true), this.repeatTiming().arr || 16);
   }
 
   private attachEventListeners(): void {
@@ -242,7 +247,7 @@ export class TouchControls {
         this.onHeldChange?.(action, true);
         this.fire(action, haptic);
         if (this.repeatEnabled && repeat && (action === 'left' || action === 'right' || action === 'down')) {
-          this.repeatDelay = setTimeout(() => this.startRepeat(action), INPUT_CONFIG.DAS);
+          this.repeatDelay = setTimeout(() => this.startRepeat(action), this.repeatTiming().das);
         }
       };
 

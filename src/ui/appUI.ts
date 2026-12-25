@@ -141,6 +141,7 @@ export function createAppUI(container: HTMLElement): AppUIRefs {
       <div class="pause-buttons">
         <button id="resume-button" class="pause-btn pause-btn-primary">RESUME</button>
         <button id="restart-button" class="pause-btn">RESTART</button>
+        <button id="menu-button" class="pause-btn" aria-describedby="menu-button-hint">MODE / MENU</button>
       </div>
 
       <div class="settings-group">
@@ -159,6 +160,8 @@ export function createAppUI(container: HTMLElement): AppUIRefs {
         <p class="settings-hint">Starting a mode ends the current game.</p>
       </div>
       
+      <p id="menu-button-hint" class="settings-hint">MODE / MENU closes this panel and focuses the game-mode picker, so a keyboard or gamepad can switch mode and press START (e.g. Local 2P).</p>
+
       <div class="pause-volume-section">
         <h3>AUDIO</h3>
         <div class="pause-volume-controls">
@@ -258,6 +261,12 @@ export function createAppUI(container: HTMLElement): AppUIRefs {
           <p id="settings-renderer-display" class="settings-renderer-text">—</p>
           <p class="settings-hint">Switch via <code>?renderer=webgpu</code>, <code>webgl2</code>, or <code>webgpu-cpp</code> — or set <code>localStorage.tetris_renderer</code>. Reload required.</p>
         </div>
+      </div>
+
+      <!-- Input: rebinding, handling, gamepad (src/settings/controlsUI.ts fills this in) -->
+      <div class="pause-settings-section pause-input-section">
+        <h3>INPUT</h3>
+        <div id="controls-settings"></div>
       </div>
 
       <div class="pause-mode-rules-section">

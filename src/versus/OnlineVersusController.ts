@@ -5,8 +5,16 @@
 import type { IView } from '../view/IView.js';
 import type { WebGPUViewHost } from '../view/viewTypes.js';
 import type SoundManager from '../sound.js';
-import { INPUT_CONFIG } from '../config/gameConfig.js';
-import { PLAYER1_KEY_MAP, type PlayerAction } from './inputMaps.js';
+import { loadGameSettings } from '../config/gameSettings.js';
+import type { Action } from '../input/actions.js';
+import { DasArr } from '../input/dasArr.js';
+import { HeldActions } from '../input/heldActions.js';
+import { InputProfile } from '../input/inputProfile.js';
+import type { ActionEvent, InputObserver, InputSink, InputSource, SystemCommand } from '../input/inputSource.js';
+import { KeyboardSource } from '../input/keyboardSource.js';
+import { GamepadSource } from '../input/gamepadSource.js';
+import { PadAssigner } from '../input/padAssigner.js';
+import { gravityIntervalMs } from '../replay/frameStepper.js';
 import { SPLIT_PARTICLE_CAP } from './splitScreen.js';
 import { REPLAY_TICK_MS } from '../replay/format.js';
 import { actionNameToMask } from '../replay/actions.js';
@@ -21,7 +29,6 @@ import { clampDt } from '../controller/gameLoop.js';
 import type Game from '../game.js';
 import type { VersusTickResult } from './VersusLockstepSim.js';
 
-type Action = PlayerAction;
 
 export interface OnlineVersusUIHooks {
   onRoomCode?(code: string): void;
@@ -33,7 +40,7 @@ export interface OnlineVersusUIHooks {
   onDisconnected?(): void;
 }
 
-export default class OnlineVersusController {
+export default class OnlineVersusController implements InputSink {
   view: IView;
   viewWebGPU: WebGPUViewHost;
   soundManager: SoundManager;
@@ -50,10 +57,11 @@ export default class OnlineVersusController {
 
   private lastTime = 0;
   private accumMs = 0;
-  private keys: Record<string, boolean> = {};
-  private actionTimers: Record<Action, number> = {
-    left: 0, right: 0, down: 0, rotateCW: 0, rotateCCW: 0, hardDrop: 0, hold: 0,
-  };
+  private readonly held = new HeldActions();
+  private readonly dasArr = new DasArr();
+  private readonly inputSources: InputSource[];
+  /** The input display (if shown) watching accepted presses. */
+  inputObserver: InputObserver | null = null;
   private pendingMask = 0;
   private uiHooks: OnlineVersusUIHooks;
 
@@ -63,13 +71,9 @@ export default class OnlineVersusController {
   private nextCtxP2: CanvasRenderingContext2D;
 
   private boundKeyDown: (e: KeyboardEvent) => void;
-  private boundKeyUp: (e: KeyboardEvent) => void;
   private boundBlurOrHidden!: () => void;
   private boundVisibilityChange!: () => void;
 
-  private readonly keyMap = PLAYER1_KEY_MAP;
-  private readonly DAS = INPUT_CONFIG.DAS;
-  private readonly ARR = INPUT_CONFIG.ARR;
 
   constructor(
     view: IView,
@@ -81,6 +85,7 @@ export default class OnlineVersusController {
     uiHooks: OnlineVersusUIHooks = {},
     role: PeerRole = 'host',
     isSpectator = false,
+    readonly profile: InputProfile = new InputProfile(loadGameSettings().controls),
   ) {
     this.view = view;
     this.viewWebGPU = view as WebGPUViewHost;
@@ -115,9 +120,15 @@ export default class OnlineVersusController {
     this.signaling = new SignalingClient((msg) => this.handleSignaling(msg));
 
     this.boundKeyDown = this.handleKeyDown.bind(this);
-    this.boundKeyUp = this.handleKeyUp.bind(this);
     document.addEventListener('keydown', this.boundKeyDown);
-    document.addEventListener('keyup', this.boundKeyUp);
+
+    // You are one player online: player 1's keys and any one pad. The lockstep ORs one mask per
+    // frame, so repeats are capped at one move per tick (see processDas).
+    this.inputSources = [
+      new KeyboardSource(profile, { players: [0], preventDefault: () => this.isPlaying && !this.isPaused }),
+      new GamepadSource(profile, new PadAssigner(() => 1, () => undefined)),
+    ];
+    for (const source of this.inputSources) source.attach(this);
 
     this.boundBlurOrHidden = () => {
       if (this.isPlaying && !this.isPaused) {
@@ -134,8 +145,8 @@ export default class OnlineVersusController {
   }
 
   destroy(): void {
+    for (const source of this.inputSources) source.detach();
     document.removeEventListener('keydown', this.boundKeyDown);
-    document.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('blur', this.boundBlurOrHidden);
     document.removeEventListener('visibilitychange', this.boundVisibilityChange);
     this.disableSplitScreen();
@@ -269,6 +280,10 @@ export default class OnlineVersusController {
   pause(): void {
     if (!this.isPlaying || this.isPaused) return;
     this.isPaused = true;
+    for (const source of this.inputSources) source.releaseAll();
+    this.held.clear();
+    this.dasArr.reset();
+    this.inputObserver?.clear();
     if (this.gameLoopID) cancelAnimationFrame(this.gameLoopID);
     this.gameLoopID = null;
     this.soundManager.musicManager.pause();
@@ -280,6 +295,9 @@ export default class OnlineVersusController {
     void this.soundManager.unlockAudio();
     this.isPaused = false;
     this.lastTime = performance.now();
+    for (const source of this.inputSources) source.releaseAll();
+    this.held.clear();
+    this.dasArr.reset();
     this.soundManager.musicManager.resume();
     this.hidePauseMenu();
     this.startGameLoop();
@@ -382,41 +400,44 @@ export default class OnlineVersusController {
 
   private processDas(dt: number): void {
     if (this.isSpectator) return;
-    for (const [code, action] of Object.entries(this.keyMap)) {
-      if (!this.keys[code]) continue;
-      if (action !== 'left' && action !== 'right' && action !== 'down') continue;
-      this.actionTimers[action] += dt;
-      const threshold = this.actionTimers[action] === dt ? this.DAS : this.ARR;
-      if (this.actionTimers[action] >= threshold) {
-        this.pendingMask |= actionNameToMask(action);
-        this.actionTimers[action] -= this.ARR;
-      }
-    }
+    for (const source of this.inputSources) source.poll();
+    const press = (action: Action): boolean => {
+      this.pendingMask |= actionNameToMask(action);
+      return true;
+    };
+    this.dasArr.update(
+      dt,
+      this.held,
+      this.profile.handling(0),
+      { left: () => press('left'), right: () => press('right'), down: () => press('down') },
+      gravityIntervalMs(this.game.getEffectiveLevel()),
+      { maxMovesPerTick: 1 },
+    );
   }
 
   private handleKeyDown(event: KeyboardEvent): void {
     if (event.repeat) return;
-    const code = event.code;
-    if (code === 'Escape' || code === 'Enter') {
-      this.togglePause();
+    if (event.code === 'Escape' || event.code === 'Enter') this.togglePause();
+  }
+
+  /** InputSink: a key or pad button for the local player. */
+  onAction(event: ActionEvent): void {
+    if (event.phase === 'up') {
+      this.inputObserver?.observe(event);
+      const action = this.held.release(event.token);
+      if (action !== undefined) this.dasArr.release(action, this.held);
       return;
     }
     if (!this.isPlaying || this.isPaused || this.isSpectator) return;
     if (this.session.phase !== 'playing' && this.session.phase !== 'countdown') return;
-
-    const action = this.keyMap[code];
-    if (!action) return;
-
-    this.keys[code] = true;
-    this.pendingMask |= actionNameToMask(action);
-    if (['left', 'right', 'down'].includes(action)) {
-      this.actionTimers[action] = 0;
-    }
-    event.preventDefault();
+    if (!this.held.hold(event.token, event.action)) return;
+    this.pendingMask |= actionNameToMask(event.action);
+    this.inputObserver?.observe(event);
+    this.dasArr.press(event.action);
   }
 
-  private handleKeyUp(event: KeyboardEvent): void {
-    if (this.keys[event.code]) this.keys[event.code] = false;
+  onCommand(command: SystemCommand): void {
+    if (command === 'pause') this.togglePause();
   }
 
   private onSimTick(result: VersusTickResult): void {
