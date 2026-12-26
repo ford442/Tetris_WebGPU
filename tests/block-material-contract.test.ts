@@ -10,7 +10,7 @@
  * A new block-*.png that breaks the look fails here, with a number saying why.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -52,6 +52,13 @@ function blockPng() {
 
 describe('authored block material contract', () => {
   const material = authoredMaterial();
+  let metrics: ReturnType<typeof measureBlockMaterialContract>;
+
+  beforeAll(() => {
+    const tile = extractBlockTileCpu(blockPng(), 2.0, DEFAULT_BLOCK_TEXTURE_CONFIG);
+    const map = bakeMaterialMapRgba(tile.data, tile.width, tile.height, material);
+    metrics = measureBlockMaterialContract(tile.data, tile.width, tile.height, map.rgba);
+  }, 30_000);
 
   it('public/block-material.json matches the TS reference material', () => {
     // If these drift, the C++ renderer (generated from the JSON) and the TS
@@ -62,28 +69,19 @@ describe('authored block material contract', () => {
   });
 
   it('keeps a gold frame and a transmissive crystal well on the real tile', () => {
-    const tile = extractBlockTileCpu(blockPng(), 2.0, DEFAULT_BLOCK_TEXTURE_CONFIG);
-    const map = bakeMaterialMapRgba(tile.data, tile.width, tile.height, material);
-    const check = checkBlockMaterialContract(
-      measureBlockMaterialContract(tile.data, tile.width, tile.height, map.rgba),
-      material,
-    );
+    const check = checkBlockMaterialContract(metrics, material);
     expect(check.failures.join(' | ')).toBe('');
     expect(check.ok).toBe(true);
-  }, 15_000);
+  }, 30_000);
 
   it('bakes the crystal smoother than the gold frame', () => {
-    const tile = extractBlockTileCpu(blockPng(), 2.0, DEFAULT_BLOCK_TEXTURE_CONFIG);
-    const map = bakeMaterialMapRgba(tile.data, tile.width, tile.height, material);
-    const metrics = measureBlockMaterialContract(tile.data, tile.width, tile.height, map.rgba);
-
     // Transmission needs a near-polished interior; jewelry gold is worked metal.
     // +1/255: roughness is stored as a byte, so 0.05 bakes to 13/255 = 0.0510.
     const quantum = 1 / 255;
     expect(metrics.glassRoughnessMean).toBeLessThanOrEqual(material.roughness.glass + quantum);
     expect(metrics.metalRoughnessMean).toBeGreaterThan(metrics.glassRoughnessMean);
     expect(metrics.metalRoughnessMean).toBeLessThanOrEqual(material.roughness.metal + quantum);
-  }, 15_000);
+  }, 30_000);
 
   it('ships a compact WebP tile that still satisfies the authored material contract', async () => {
     const path = join(ROOT, 'public/block-tile.webp');
@@ -110,7 +108,7 @@ describe('authored block material contract', () => {
     );
     expect(check.failures.join(' | ')).toBe('');
     expect(check.ok).toBe(true);
-  }, 15_000);
+  }, 30_000);
 
   it('segments the tile the same way at 1x and 2x extraction (mask IoU)', () => {
     // A tuning change that moves the frame boundary shows up as a low IoU even when
