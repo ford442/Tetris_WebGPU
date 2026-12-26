@@ -38,6 +38,7 @@
     "wgsl:validate": "vite-node scripts/validate-wgsl.ts",
     "e2e": "playwright test",
     "typecheck": "tsc -b",
+    "pretypecheck": "node scripts/check-installed-dependencies.mjs",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "ibl:prefilter": "node scripts/prefilter-ibl.mjs",

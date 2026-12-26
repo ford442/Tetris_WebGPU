@@ -536,8 +536,8 @@ npm run dev              # Start dev server (Vite)
 npm run build            # Production build (Vite only)
 npm run build:all        # AS WASM + cpp + Vite
 npm run build:desktop    # Vite build with VITE_BASE=./ (Tauri shell; see Build base path)
-npm run test             # Run tests (Vitest)
-npm run typecheck        # tsc -b (src, tests, node/scripts, workers); src + workers with noUncheckedIndexedAccess
+npm run test             # Check key dependencies, rebuild AS WASM, then run Vitest
+npm run typecheck        # Check key dependencies, then tsc -b (src, tests, node/scripts, workers); src + workers with noUncheckedIndexedAccess
 npm run lint             # ESLint (src/tests/workers via typescript-eslint; scripts/ with a Node block)
 npm run asbuild:release  # Regenerate assembly/bot/generated.ts, then compile AssemblyScript → public/release.wasm
 npm run bot:generate     # Rewrite assembly/bot/generated.ts from shared/*.json (-- --check = fail if stale)
@@ -554,6 +554,8 @@ npm run wgsl:validate    # Compile every WGSL module with Tint (Dawn Node, softw
 npm run test:gpu         # WGSL compile, compute parity, uniform layouts, pass timers, checked pipelines, board pass, bloom chain cache (TETRIS_REQUIRE_GPU=1 to forbid skipping)
 npm run build && npm run e2e   # Playwright: boot policy, playability, deterministic-frame goldens (UPDATE_GOLDENS=1 to rewrite)
 ```
+
+If the dependency check reports missing modules, run `npm ci` to restore the locked install.
 
 **Try C++ renderer:** `npm run cpp:release` then open `?renderer=webgpu-cpp`
 

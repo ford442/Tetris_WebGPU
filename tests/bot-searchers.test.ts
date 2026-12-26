@@ -110,9 +110,11 @@ describe('Worker protocol (real handler behind a fake Worker)', () => {
     const s = new WorkerSearcher(w, 'x://release.wasm');
     s.request(POS, OPTS, BIG); // sent before the worker is ready: must be queued, not lost
     expect(w.received.map((m) => m.type)).toEqual(['init']);
-    await settle();
-    expect(w.received.map((m) => m.type)).toEqual(['init', 'search']);
-    expect(s.poll()).toEqual(core.search(POS, OPTS));
+    const expected = core.search(POS, OPTS);
+    await vi.waitFor(() => {
+      expect(w.received.map((m) => m.type)).toEqual(['init', 'search']);
+      expect(s.poll()).toEqual(expected);
+    }, { timeout: 10_000 });
     expect(s.poll()).toBeNull();
   });
 
