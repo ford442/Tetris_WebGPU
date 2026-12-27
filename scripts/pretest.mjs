@@ -17,6 +17,9 @@
 
 import { spawnSync } from 'node:child_process';
 
+const dependencyCheck = spawnSync(process.execPath, ['scripts/check-installed-dependencies.mjs'], { stdio: 'inherit' });
+if (dependencyCheck.status !== 0) process.exit(dependencyCheck.status ?? 1);
+
 if (process.env.TETRIS_SKIP_ASBUILD === '1') {
   console.warn('[pretest] TETRIS_SKIP_ASBUILD=1 — skipping asbuild:release; testing against the committed public/release.wasm.');
   process.exit(0);
